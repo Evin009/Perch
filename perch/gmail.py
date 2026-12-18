@@ -13,9 +13,13 @@ from googleapiclient.errors import HttpError
 
 log = logging.getLogger(__name__)
 
-BATCH_SIZE = 50          # Gmail suggests at most 50 calls per batch request
-MIN_BATCH_INTERVAL = 1.0  # seconds; messages.get costs 5 quota units, limit is 250/s per user
-MAX_RETRIES = 6
+BATCH_SIZE = 25          # 25 gets x 5 units = 125 units/s, half the 250/s per-user limit.
+                         # Smaller batches also mean smaller parallel bursts.
+MIN_BATCH_INTERVAL = 1.0  # seconds between batches on the first pass
+RETRY_INTERVAL = 2.0      # seconds between batches on retry passes: go slower after a 429
+MAX_RETRIES = 6           # passes in a row with NO progress before giving up
+API_RETRIES = 6           # retries for single calls (list, profile, history); the client
+                          # library backs off itself on 429, 5xx and 403 rateLimitExceeded
 
 
 def build_service(creds):
@@ -138,6 +142,7 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
     gone: list[str] = []
     pending = list(ids)
     attempt = 0
+    interval = MIN_BATCH_INTERVAL
     while pending:
         retry: list[str] = []
         for start in range(0, len(pending), BATCH_SIZE):
@@ -153,14 +158,18 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                         raise result
                 else:
                     messages.append(result)
-            spare = MIN_BATCH_INTERVAL - (time.monotonic() - t0)
+            spare = interval - (time.monotonic() - t0)
             if spare > 0:
                 sleep(spare)
         if retry:
-            attempt += 1
+            interval = RETRY_INTERVAL
+            # Only a pass that made no progress counts toward giving up.
+            attempt = attempt + 1 if len(retry) == len(pending) else 1
             if attempt > MAX_RETRIES:
                 raise RuntimeError(f"gave up on {len(retry)} messages after {MAX_RETRIES} retries")
-            wait = min(60, 2 ** attempt) + random.random()
+            # Gmail's quota is counted per minute, so short waits just retry inside
+            # the same exhausted window. Wait 15s, 30s, then 60s.
+            wait = min(60, 15 * 2 ** (attempt - 1)) + random.random()
             log.warning("rate limited on %d messages, retry %d in %.1fs", len(retry), attempt, wait)
             sleep(wait)
         pending = retry
@@ -168,14 +177,14 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
 
 
 def get_profile_history_id(service) -> str:
-    return service.users().getProfile(userId="me").execute()["historyId"]
+    return service.users().getProfile(userId="me").execute(num_retries=API_RETRIES)["historyId"]
 
 
 def list_message_ids_page(service, page_token: str | None):
     """One page of message ids (all mail except spam and trash, Sent included)."""
     resp = service.users().messages().list(
         userId="me", maxResults=500, pageToken=page_token, includeSpamTrash=False
-    ).execute()
+    ).execute(num_retries=API_RETRIES)
     ids = [m["id"] for m in resp.get("messages", [])]
     return ids, resp.get("nextPageToken")
 

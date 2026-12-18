@@ -35,7 +35,7 @@ def _history_pages(service, start_history_id):
         try:
             resp = service.users().history().list(
                 userId="me", startHistoryId=start_history_id, pageToken=token
-            ).execute()
+            ).execute(num_retries=gmail.API_RETRIES)
         except HttpError as e:
             if e.resp.status == 404:
                 raise HistoryTooOld(start_history_id) from e

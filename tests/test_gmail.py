@@ -73,12 +73,38 @@ def test_fetch_other_error_raises():
         gmail.fetch_messages(None, ["a"], fetch=fetch, sleep=lambda s: None)
 
 
-def test_fetch_splits_into_batches_of_50():
+def test_fetch_splits_into_batches():
     sizes = []
 
     def fetch(service, ids):
         sizes.append(len(ids))
         return {i: {"id": i} for i in ids}
 
-    gmail.fetch_messages(None, [str(i) for i in range(120)], fetch=fetch, sleep=lambda s: None)
-    assert sizes == [50, 50, 20]
+    n = gmail.BATCH_SIZE
+    gmail.fetch_messages(None, [str(i) for i in range(2 * n + 5)], fetch=fetch, sleep=lambda s: None)
+    assert sizes == [n, n, 5]
+
+
+def test_fetch_keeps_retrying_while_making_progress():
+    # Each pass, one fewer message is rate limited. Takes more passes than MAX_RETRIES.
+    ids = [str(i) for i in range(gmail.MAX_RETRIES + 3)]
+    state = {"limited": len(ids)}
+
+    def fetch(service, chunk):
+        out = {}
+        for i in chunk:
+            if int(i) < state["limited"] - 1:
+                out[i] = HttpError(Resp(429), b"slow down")
+            else:
+                out[i] = {"id": i}
+        state["limited"] -= 1
+        return out
+
+    msgs, gone = gmail.fetch_messages(None, ids, fetch=fetch, sleep=lambda s: None)
+    assert sorted(m["id"] for m in msgs) == sorted(ids)
+
+
+def test_fetch_gives_up_when_no_progress():
+    fetch = lambda s, ids: {i: HttpError(Resp(429), b"slow down") for i in ids}
+    with pytest.raises(RuntimeError, match="gave up"):
+        gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
