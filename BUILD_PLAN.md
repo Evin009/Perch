@@ -37,7 +37,7 @@ Measure: backfill time, emails synced, missed emails.
 ### Phase 2: Local engine
 Branch: `phase-2-engine`
 - [x] 2.1 Load Qwen 3.5 (0.8B, 2B), time `generate()` as baseline
-- [ ] 2.2 Own greedy generate loop, no cache
+- [x] 2.2 Own greedy generate loop, no cache
 - [ ] 2.3 Add KV cache
 - [ ] 2.4 Compare CPU, MPS, llama.cpp
 

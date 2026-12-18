@@ -11,3 +11,10 @@ Baseline: Hugging Face `generate()`, measured 2026-12-18 with `perch/engine/benc
 - CPU uses float32. With bfloat16 the CPU managed only 0.9 tok/s in a short check (256 tokens, 2 runs), against 16.1 tok/s with float32.
 - The 2B model was not run on the CPU. float32 would need most of the RAM. Left for task 2.4.
 - `load_s` is with the files already cached by macOS. A first load after a restart will be slower.
+
+## 2.2_no_cache.jsonl
+Our own greedy loop with no cache, measured 2026-12-18 the same way (0.8B, MPS, bfloat16), with the same iCloud sync running.
+
+- It rereads the whole text for every new token, so it gets slower as the email gets longer.
+- 4096 tokens was not run, to save time.
+- Output check: on 3 prompts with the real 0.8B model, it gave the same tokens as `generate()` when both stop at `<|im_end|>`.
