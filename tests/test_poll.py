@@ -97,7 +97,8 @@ def test_failed_poll_does_not_move_cursor(conn):
     def broken_fetch(s, ids):
         raise OSError("network down")
 
-    with pytest.raises(OSError):
+    # Network errors are retried; when they never stop, fetch gives up.
+    with pytest.raises(RuntimeError, match="gave up"):
         poll.poll_once(FakeGmail(box, history_pages=pages), conn, fetch=broken_fetch, sleep=nosleep)
     conn.rollback()
     assert db.get_sync_state(conn)["last_history_id"] == "100"

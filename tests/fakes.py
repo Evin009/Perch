@@ -46,6 +46,7 @@ class FakeGmail:
         self.history_pages = history_pages or []
         self.history_error = history_error
         self.list_calls = 0
+        self.list_queries = []
 
     # service.users()
     def users(self):
@@ -65,9 +66,10 @@ class _Messages:
     def __init__(self, svc):
         self.svc = svc
 
-    def list(self, userId, maxResults, pageToken, includeSpamTrash):
+    def list(self, userId, maxResults, pageToken, includeSpamTrash, q=None):
         def run():
             self.svc.list_calls += 1
+            self.svc.list_queries.append(q)
             ids = sorted(self.svc.mailbox)
             start = int(pageToken or 0)
             page = ids[start:start + self.svc.page_size]

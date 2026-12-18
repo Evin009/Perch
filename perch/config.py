@@ -19,6 +19,10 @@ LOG_DIR = Path.home() / "Library" / "Logs" / "Perch"
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
+# Only mail on or after this moment is synced (2024-01-01 00:00 UTC, Unix seconds).
+# Used as Gmail search "after:<seconds>"; seconds avoid Gmail's timezone guess for dates.
+SYNC_SINCE = 1704067200
+
 
 def ensure_dirs() -> None:
     PERCH_HOME.mkdir(parents=True, exist_ok=True)

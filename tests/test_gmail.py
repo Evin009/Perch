@@ -108,3 +108,25 @@ def test_fetch_gives_up_when_no_progress():
     fetch = lambda s, ids: {i: HttpError(Resp(429), b"slow down") for i in ids}
     with pytest.raises(RuntimeError, match="gave up"):
         gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
+
+
+def test_list_only_asks_for_mail_since_sync_start():
+    from perch import config
+    from tests.fakes import FakeGmail
+
+    svc = FakeGmail({})
+    gmail.list_message_ids_page(svc, None)
+    assert svc.list_queries == [f"after:{config.SYNC_SINCE}"]
+
+
+def test_fetch_retries_batch_after_network_error():
+    calls = {"n": 0}
+
+    def fetch(service, ids):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(49, "Can't assign requested address")
+        return {i: {"id": i} for i in ids}
+
+    msgs, gone = gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
+    assert sorted(m["id"] for m in msgs) == ["a", "b"]

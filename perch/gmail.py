@@ -8,8 +8,11 @@ import time
 from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 
+import httplib2
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+
+from perch import config
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +106,11 @@ def parse_message(raw: dict) -> dict:
 
 # ---- fetching -------------------------------------------------------------
 
+# Errors below HTTP: the request never got an answer. TimeoutError, ssl errors and
+# "Can't assign requested address" are all OSError subclasses.
+NETWORK_ERRORS = (OSError, httplib2.HttpLib2Error)
+
+
 def _status(err: Exception) -> int | None:
     return err.resp.status if isinstance(err, HttpError) else None
 
@@ -148,7 +156,14 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
         for start in range(0, len(pending), BATCH_SIZE):
             chunk = pending[start:start + BATCH_SIZE]
             t0 = time.monotonic()
-            for mid, result in fetch(service, chunk).items():
+            try:
+                results = fetch(service, chunk)
+            except NETWORK_ERRORS as e:
+                # Wi-Fi drop, sleep, timeout: the whole batch failed, so retry all of it.
+                log.warning("network error on batch of %d: %s", len(chunk), e)
+                retry.extend(chunk)
+                continue
+            for mid, result in results.items():
                 if isinstance(result, Exception):
                     if _status(result) == 404:
                         gone.append(mid)
@@ -170,7 +185,7 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
             # Gmail's quota is counted per minute, so short waits just retry inside
             # the same exhausted window. Wait 15s, 30s, then 60s.
             wait = min(60, 15 * 2 ** (attempt - 1)) + random.random()
-            log.warning("rate limited on %d messages, retry %d in %.1fs", len(retry), attempt, wait)
+            log.warning("retrying %d messages (retry %d) in %.1fs", len(retry), attempt, wait)
             sleep(wait)
         pending = retry
     return messages, gone
@@ -181,9 +196,10 @@ def get_profile_history_id(service) -> str:
 
 
 def list_message_ids_page(service, page_token: str | None):
-    """One page of message ids (all mail except spam and trash, Sent included)."""
+    """One page of message ids since config.SYNC_SINCE (except spam and trash, Sent included)."""
     resp = service.users().messages().list(
-        userId="me", maxResults=500, pageToken=page_token, includeSpamTrash=False
+        userId="me", maxResults=500, pageToken=page_token, includeSpamTrash=False,
+        q=f"after:{config.SYNC_SINCE}",
     ).execute(num_retries=API_RETRIES)
     ids = [m["id"] for m in resp.get("messages", [])]
     return ids, resp.get("nextPageToken")
