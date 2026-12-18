@@ -28,7 +28,7 @@ Branch: `phase-1-ingest`
 - [x] 1.1 SQLite schema: sync state, emails, threads, sent mail, model outputs (versioned)
 - [x] 1.2 Gmail OAuth (Desktop app, `gmail.readonly`), handle 7 day token expiry
 - [x] 1.3 Backfill: list IDs, fetch in batches, respect rate limits
-- [ ] 1.4 Sync Sent mail, link by thread
+- [x] 1.4 Sync Sent mail, link by thread
 - [ ] 1.5 Polling with `historyId`, resume after sleep, full resync fallback
 - [ ] 1.6 Run as a `launchd` service
 
