@@ -1,0 +1,30 @@
+# Secrets
+credentials.json
+token.json
+.env
+.env.*
+
+# Local data
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Model weights
+models/
+*.gguf
+*.safetensors
+*.bin
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# macOS / Xcode
+.DS_Store
+DerivedData/
+xcuserdata/
