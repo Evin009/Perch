@@ -1,0 +1,13 @@
+# Benchmarks
+
+Raw results, one JSON line per measurement.
+
+## 2.1_generate.jsonl
+Baseline: Hugging Face `generate()`, measured 2026-12-18 with `perch/engine/bench_generate.py`.
+
+- Machine: M3 MacBook, 16 GB RAM, on power.
+- Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy.
+- The machine was not idle: an iCloud sync process used about one CPU core the whole time. Rerun on an idle machine before quoting these numbers.
+- CPU uses float32. With bfloat16 the CPU managed only 0.9 tok/s in a short check (256 tokens, 2 runs), against 16.1 tok/s with float32.
+- The 2B model was not run on the CPU. float32 would need most of the RAM. Left for task 2.4.
+- `load_s` is with the files already cached by macOS. A first load after a restart will be slower.

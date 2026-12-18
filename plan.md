@@ -60,6 +60,10 @@ Each layer ships with its numbers before the next one starts.
 - Metrics: backfill time, emails synced, missed emails (should be 0).
 
 ### Layer 2: Local engine
+- **Decided 2026-12-18:** build our own PyTorch engine, compare it with llama.cpp, and ship the winner. Both sit behind one interface.
+- **Decided 2026-12-18:** load the model when mail arrives, unload it after a few quiet minutes.
+- Model size (0.8B or 2B) is picked later from measured speed and accuracy.
+- Qwen 3.5 is a hybrid: 18 of 24 layers use linear attention, 6 use full attention. The cache must hold both kinds of state.
 - Load Qwen with Hugging Face weights. Time `generate()` as the baseline.
 - Write our own greedy generate loop (no cache), then add a KV cache.
 - Metrics: tok/s, time to first token, RAM. CPU vs MPS vs llama.cpp. 0.8B vs 2B.
