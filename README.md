@@ -58,4 +58,4 @@ Filled in only with measured numbers as each phase ships.
 
 - [plan.md](plan.md): full design
 - [BUILD_PLAN.md](BUILD_PLAN.md): phases, branches, tasks
-- [CLAUDE.md](CLAUDE.md): rules for the AI mentor
+- [CLAUDE.md](CLAUDE.md): how Claude works on this repo

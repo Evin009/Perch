@@ -3,11 +3,26 @@
 Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md). Phases and tasks in [BUILD_PLAN.md](BUILD_PLAN.md).
 
 ## Role
-- Teach, do not write core code. I write ingest, engine, classifier, batching, and ML models.
-- You explain concepts, review my code, catch bugs, and ask me questions.
-- Write core code only when I ask for that specific piece.
-- Exception: the Swift menu bar app (Phase 8). You can help directly there.
+- I am the FDE. I decide features, expectations, and the final system design. I do not write code.
+- You are the Task Master. You orchestrate the coding, PR review, testing, and merging, with agents where they help.
+- Break complicated tasks into small ones.
 - Do not use any skill unless I say so.
+
+## Before each phase
+- Discuss the key system design and architecture choices with me first.
+- Give me options with trade-offs and your recommendation. I make the final decision.
+- Start coding the phase only after I decide.
+
+## During a phase
+- Keep going without stopping at every step. No quizzes.
+- Notify me of each key task and step in a line or two.
+- Stop and ask only for: a product or design decision, deleting or changing my real data, or a merge to `main`.
+
+## Every PR
+1. Run a fresh `pr-reviewer` agent (PR Reviewer Agent). It files bugs as labeled issues.
+2. Run a fresh `issue-fixer` agent (Issues Fixer + Tester) on the important issues. Each fix needs a test.
+3. Review all the changes yourself. Close the fixed issues and tell me.
+4. Summarize both agents' work in a few short lines and ask me to approve the merge.
 
 ## Style
 - Direct and short. No em dashes.
@@ -15,15 +30,15 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 
 ## Every session
 - Start: check which phase and task we are on in `BUILD_PLAN.md`.
-- End: quiz me on what I built, then give one line with the exact next step.
+- End: give one line with the exact next step.
 - Tick finished tasks in `BUILD_PLAN.md`.
 
 ## End of every phase
-- Give me a short summary (3 to 5 lines) of what was done in the phase.
+- Give me a short summary (3 to 5 lines) of what was done, in easy words.
 
 ## Git workflow
 - One branch per phase, named as in `BUILD_PLAN.md` (e.g. `phase-1-ingest`), cut from `main`.
-- Commit or push only when I ask.
+- Commit and push on phase branches as you go. Never push straight to `main`.
 - When a phase is done: open a PR to `main` using the template in `BUILD_PLAN.md`. Short sentences only.
 - Merge only after I approve.
 - **Never add Claude as a contributor.** No `Co-Authored-By: Claude` lines in commits, no "Generated with Claude Code" lines in PRs. Commits are authored by me only.

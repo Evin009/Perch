@@ -6,11 +6,9 @@ Machine: M3 MacBook, 16 GB RAM.
 
 ## Rules for Claude Code (read first)
 
-- **Teach, don't write it for me.** I write the core code (ingest, engine, classifier, batching, ML models). You explain concepts, review my code, catch bugs, and ask me questions. Do not write core code unless I explicitly ask for that specific piece.
-- **Exception:** the Swift menu bar app (layer 8) is not core. You can help more directly there.
+- **Roles:** I am the FDE. I decide features and design. Claude orchestrates the coding, review, testing, and merging. Details in [CLAUDE.md](CLAUDE.md).
 - **Every session ends with one line:** the exact next step.
 - **Only measured numbers** go in the README or my resume. No estimates presented as results.
-- **After each session, quiz me** so I can explain what I built.
 - **Direct and short.** No em dashes. When giving a command, say what it does.
 - Never commit secrets: `credentials.json`, `token.json`, `.env`, the SQLite database. Add them to `.gitignore` on day one.
 
@@ -63,7 +61,7 @@ Each layer ships with its numbers before the next one starts.
 
 ### Layer 2: Local engine
 - Load Qwen with Hugging Face weights. Time `generate()` as the baseline.
-- Write my own greedy generate loop (no cache), then add a KV cache.
+- Write our own greedy generate loop (no cache), then add a KV cache.
 - Metrics: tok/s, time to first token, RAM. CPU vs MPS vs llama.cpp. 0.8B vs 2B.
 
 ### Layer 3: Classifier
