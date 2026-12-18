@@ -35,7 +35,7 @@ Target machine: M3 MacBook, 16 GB RAM.
 
 ## Status
 
-Phase 0: Setup. See [BUILD_PLAN.md](BUILD_PLAN.md) for all phases.
+Phase 1: Ingest. See [BUILD_PLAN.md](BUILD_PLAN.md) for all phases.
 
 ## Results
 
@@ -43,7 +43,9 @@ Filled in only with measured numbers as each phase ships.
 
 | Metric | Value | How measured |
 |---|---|---|
-| Backfill time | | |
+| Backfill time | Not measured yet | Needs one uninterrupted run from an empty database |
+| Emails synced | 42,356 | `perch status` on 2026-12-18, mail since 2024-01-01, no spam or trash listed |
+| Missed emails | 0 of 42,355 | `perch verify` on 2026-12-18: Gmail message ids compared with the database |
 | Engine tok/s (CPU / MPS / llama.cpp) | | |
 | Classifier accuracy (0.8B / 2B) | | |
 | Emails/sec (naive / batched / quantized) | | |
