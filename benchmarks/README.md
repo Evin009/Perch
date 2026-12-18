@@ -23,3 +23,22 @@ Our own greedy loop with no cache, measured 2026-12-18 the same way (0.8B, MPS, 
 Our own loop with our own cache (`perch/engine/cache.py`), measured 2026-12-18 the same way (MPS, bfloat16), with the same iCloud sync running.
 
 - Output check: same tokens as `generate()` on 18 of 18 prompts (0.8B and 2B, 104 to 2,514 prompt tokens, up to 80 new tokens).
+
+## 2.4_compare.jsonl
+Our cached engine against llama.cpp 1.2.0 (Homebrew), on CPU and GPU (MPS / Metal), measured 2026-12-18 with `perch/engine/bench_generate.py`.
+
+- Machine: M3 MacBook, 16 GB RAM, on power. Everyday apps were open. Each engine started only after three checks in a row showed the CPU at least 88% idle.
+- Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy. All engines get the same token ids.
+- llama.cpp runs as `llama-server` on localhost, so its times include the local HTTP call.
+- `footprint_gb` is what macOS charges the engine's process for, GPU memory included. llama.cpp loads with `--load-mode none`, so its weights are counted.
+- Number types: bf16 on the GPU. On the CPU, the faster type for each engine: float32 for ours, f16 for llama.cpp (bf16 gave it about 7 tok/s against about 18 in a short check, 0.8B, 256 tokens).
+- Not measured: our engine with 2B on the CPU. The machine did not go quiet again before the 90 minute limit.
+- Output check, 18 made-up chat prompts (56 to 1,027 tokens, up to 80 new tokens), llama.cpp against our engine on the GPU: the same answer on 14 of 18 (0.8B) and 15 of 18 (2B).
+- For 0.8B, the same 18 prompts against our engine in float32: llama.cpp bf16 matched 18 of 18, ours in bf16 matched 14 of 18. At each difference the float32 scores of the two tokens were within 0.13. Not checked for 2B.
+
+The GGUF files come from the same Hugging Face weights, made with the converter in the llama.cpp v1.2.0 source:
+
+    python convert_hf_to_gguf.py <Qwen snapshot folder> --outtype bf16 \
+        --outfile "$HOME/Library/Application Support/Perch/models/Qwen3.5-0.8B-bf16.gguf"
+
+Same for `2B`, and with `--outtype f16` for the CPU files.
