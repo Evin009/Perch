@@ -19,9 +19,9 @@ main ── phase-1-ingest ── PR ── merge ── phase-2-engine ── P
 
 ### Phase 0: Setup
 Branch: `phase-0-setup`
-- [ ] `.gitignore` for secrets, database, model weights
-- [ ] Python project layout and virtual env
-- [ ] `CLAUDE.md` and this plan committed
+- [x] `.gitignore` for secrets, database, model weights
+- [x] Python project layout and virtual env
+- [x] `CLAUDE.md` and this plan committed
 
 ### Phase 1: Ingest
 Branch: `phase-1-ingest`

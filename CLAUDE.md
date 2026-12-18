@@ -18,6 +18,9 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 - End: quiz me on what I built, then give one line with the exact next step.
 - Tick finished tasks in `BUILD_PLAN.md`.
 
+## End of every phase
+- Give me a short summary (3 to 5 lines) of what was done in the phase.
+
 ## Git workflow
 - One branch per phase, named as in `BUILD_PLAN.md` (e.g. `phase-1-ingest`), cut from `main`.
 - Commit or push only when I ask.

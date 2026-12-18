@@ -21,7 +21,8 @@ models/
 # Python
 __pycache__/
 *.pyc
-.venv/
+.venv
+.venv.nosync/
 venv/
 
 # macOS / Xcode
