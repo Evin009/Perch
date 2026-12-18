@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.perch.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PYTHON__</string>
+        <string>-m</string>
+        <string>perch</string>
+        <string>run</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+
+    <!-- start at login -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- restart if it exits or crashes -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- wait at least 30s between restarts so a crash loop does not spin -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>__LOGS__/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__LOGS__/launchd.err.log</string>
+</dict>
+</plist>
