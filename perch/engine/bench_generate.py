@@ -23,9 +23,10 @@ import torch
 import transformers
 from transformers import AutoTokenizer, Qwen3_5ForCausalLM
 
-from perch.engine.generate import greedy_no_cache
+from perch.engine.generate import greedy_cached, greedy_no_cache
 
 MODELS = {"0.8B": "Qwen/Qwen3.5-0.8B", "2B": "Qwen/Qwen3.5-2B"}
+OURS = {"cached": greedy_cached, "no_cache": greedy_no_cache}
 GB = 1024 ** 3
 
 SAMPLE_EMAIL = """Hi Sam,
@@ -86,8 +87,8 @@ def timed_generate(model, input_ids, new_tokens: int, engine: str) -> tuple[floa
         times = clock.times
     else:
         times = []
-        greedy_no_cache(model, input_ids, new_tokens,
-                        on_token=lambda _: times.append(time.perf_counter()))
+        OURS[engine](model, input_ids, new_tokens,
+                     on_token=lambda _: times.append(time.perf_counter()))
     assert len(times) == new_tokens, f"expected {new_tokens}, got {len(times)}"
     return times[0] - start, (new_tokens - 1) / (times[-1] - times[0])
 
@@ -105,7 +106,7 @@ def main():
     ap.add_argument("--model", choices=MODELS, default="0.8B")
     ap.add_argument("--device", choices=["cpu", "mps"], default="cpu")
     ap.add_argument("--dtype", choices=["bfloat16", "float16", "float32"], default="bfloat16")
-    ap.add_argument("--engine", choices=["hf", "no_cache"], default="hf")
+    ap.add_argument("--engine", choices=["hf", *OURS], default="hf")
     ap.add_argument("--lengths", type=int, nargs="+", default=[256, 1024, 4096])
     ap.add_argument("--new-tokens", type=int, default=64)
     ap.add_argument("--runs", type=int, default=3)
@@ -136,7 +137,7 @@ def main():
         reply = model.generate(**chat, do_sample=False, max_new_tokens=8)
         reply = reply[0, chat["input_ids"].shape[1]:]
     else:
-        reply = greedy_no_cache(model, chat["input_ids"], 8, stop_ids={tokenizer.eos_token_id})
+        reply = OURS[args.engine](model, chat["input_ids"], 8, stop_ids={tokenizer.eos_token_id})
     answer = tokenizer.decode(reply, skip_special_tokens=True)
     print(f"sanity answer: {answer.strip()!r}", flush=True)
 

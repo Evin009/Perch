@@ -18,3 +18,8 @@ Our own greedy loop with no cache, measured 2026-12-18 the same way (0.8B, MPS, 
 - It rereads the whole text for every new token, so it gets slower as the email gets longer.
 - 4096 tokens was not run, to save time.
 - Output check: on 3 prompts with the real 0.8B model, it gave the same tokens as `generate()` when both stop at `<|im_end|>`.
+
+## 2.3_cached.jsonl
+Our own loop with our own cache (`perch/engine/cache.py`), measured 2026-12-18 the same way (MPS, bfloat16), with the same iCloud sync running.
+
+- Output check: same tokens as `generate()` on 18 of 18 prompts (0.8B and 2B, 104 to 2,514 prompt tokens, up to 80 new tokens).
