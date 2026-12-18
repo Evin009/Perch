@@ -17,7 +17,9 @@ from perch import db, gmail
 log = logging.getLogger(__name__)
 
 
-def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
+def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep,
+             refetch_existing: bool = False) -> dict:
+    """refetch_existing=True refreshes labels of stored messages too (used by full resync)."""
     state = db.get_sync_state(conn)
     if state["backfill_done"]:
         log.info("backfill already done")
@@ -32,7 +34,7 @@ def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
     page_token = state["backfill_page_token"]
     while True:
         ids, next_token = gmail.list_message_ids_page(service, page_token)
-        new_ids = [i for i in ids if not db.message_exists(conn, i)]
+        new_ids = ids if refetch_existing else [i for i in ids if not db.message_exists(conn, i)]
         skipped += len(ids) - len(new_ids)
 
         messages, gone_ids = gmail.fetch_messages(service, new_ids, fetch=fetch, sleep=sleep)

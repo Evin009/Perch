@@ -1,0 +1,144 @@
+"""Incremental sync with the Gmail History API.
+
+Each poll asks Gmail "what changed since history X?" and applies it:
+new messages, deletions, label changes. The whole poll is one transaction and
+the cursor only moves forward on commit. A crash mid-poll replays the same
+changes next time, and every step is idempotent, so nothing is lost or doubled.
+
+Gmail keeps history for roughly a week. An older cursor returns 404, and we
+fall back to a full resync.
+"""
+
+import logging
+import time
+
+from googleapiclient.errors import HttpError
+
+from perch import db, gmail
+from perch.auth import AuthRequired
+from perch.backfill import backfill
+
+log = logging.getLogger(__name__)
+
+POLL_INTERVAL = 45           # seconds between polls
+MAX_ERROR_BACKOFF = 300      # cap on wait after network errors
+AUTH_RETRY_INTERVAL = 600    # how often the daemon re-checks for a fresh token
+
+
+class HistoryTooOld(Exception):
+    pass
+
+
+def _history_pages(service, start_history_id):
+    token = None
+    while True:
+        try:
+            resp = service.users().history().list(
+                userId="me", startHistoryId=start_history_id, pageToken=token
+            ).execute()
+        except HttpError as e:
+            if e.resp.status == 404:
+                raise HistoryTooOld(start_history_id) from e
+            raise
+        yield resp
+        token = resp.get("nextPageToken")
+        if not token:
+            return
+
+
+def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
+    start = db.get_sync_state(conn)["last_history_id"]
+    if start is None:
+        raise RuntimeError("no history cursor; run backfill first")
+
+    to_fetch: dict[str, None] = {}  # ordered set
+    deleted = label_changes = 0
+    new_history_id = start
+
+    for page in _history_pages(service, start):
+        new_history_id = page.get("historyId", new_history_id)
+        for record in page.get("history", []):
+            for item in record.get("messagesAdded", []):
+                to_fetch[item["message"]["id"]] = None
+            for item in record.get("messagesDeleted", []):
+                mid = item["message"]["id"]
+                to_fetch.pop(mid, None)
+                db.delete_message(conn, mid)
+                deleted += 1
+            for key, action in (("labelsAdded", "added"), ("labelsRemoved", "removed")):
+                for item in record.get(key, []):
+                    # Messages not stored yet are skipped here; their fetch
+                    # below returns the final labels anyway.
+                    db.change_labels(conn, item["message"]["id"], item["labelIds"], action)
+                    label_changes += 1
+
+    messages, gone = gmail.fetch_messages(service, list(to_fetch), fetch=fetch, sleep=sleep)
+    for raw in messages:
+        db.upsert_message(conn, gmail.parse_message(raw))
+    for mid in gone:
+        db.delete_message(conn, mid)
+
+    db.update_sync_state(conn, last_history_id=str(new_history_id), last_sync_at=db.now_ms())
+    conn.commit()
+    return {"added": len(messages), "deleted": deleted + len(gone), "label_changes": label_changes}
+
+
+def full_resync(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
+    """Cursor too old: take a fresh cursor, refetch everything, drop what Gmail no longer has."""
+    log.warning("history cursor too old, running full resync")
+    conn.rollback()
+    db.update_sync_state(conn, last_history_id=None, backfill_done=0, backfill_page_token=None)
+    conn.commit()
+    stats = backfill(service, conn, fetch=fetch, sleep=sleep, refetch_existing=True)
+    remote = set(gmail.list_all_message_ids(service))
+    stale = db.known_message_ids(conn) - remote
+    for mid in stale:
+        db.delete_message(conn, mid)
+    conn.commit()
+    return {**stats, "removed_stale": len(stale)}
+
+
+def run_forever(get_service, conn, interval=POLL_INTERVAL, sleep=time.sleep, max_loops=None):
+    """Daemon loop. get_service() builds an authorized client (may raise AuthRequired).
+
+    Mac sleep just pauses this loop. On wake the next poll asks for everything
+    since the saved cursor, so nothing is missed; the network may be down for a
+    few seconds, which the error backoff covers.
+    """
+    service = None
+    errors = 0
+    loops = 0
+    last_tick = time.time()
+    while max_loops is None or loops < max_loops:
+        loops += 1
+        gap = time.time() - last_tick
+        if gap > interval * 4:
+            log.info("resumed after %.0fs gap (sleep?)", gap)
+        last_tick = time.time()
+        try:
+            if service is None:
+                service = get_service()
+            if not db.get_sync_state(conn)["backfill_done"]:
+                backfill(service, conn)
+            try:
+                stats = poll_once(service, conn)
+            except HistoryTooOld:
+                conn.rollback()
+                stats = full_resync(service, conn)
+            if any(stats.values()):
+                log.info("poll: %s", stats)
+            errors = 0
+            sleep(interval)
+        except AuthRequired as e:
+            conn.rollback()
+            service = None
+            log.error("%s (retrying in %ds)", e, AUTH_RETRY_INTERVAL)
+            sleep(AUTH_RETRY_INTERVAL)
+        except (HttpError, OSError, TimeoutError) as e:
+            conn.rollback()
+            errors += 1
+            wait = min(MAX_ERROR_BACKOFF, interval * 2 ** (errors - 1))
+            log.warning("poll failed (%s), retry in %ds", e, wait)
+            if isinstance(e, HttpError) and e.resp.status == 401:
+                service = None  # rebuild client, forces token refresh
+            sleep(wait)
