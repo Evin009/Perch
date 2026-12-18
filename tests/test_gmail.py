@@ -37,6 +37,19 @@ def test_multipart_prefers_plain_text():
     assert gmail.parse_message(raw)["body_text"] == "plain"
 
 
+def test_blank_plain_part_falls_back_to_html():
+    raw = raw_message("m1")
+    raw["payload"] = {
+        "mimeType": "multipart/alternative",
+        "headers": [],
+        "parts": [
+            {"mimeType": "text/plain", "body": {"data": b64(" \r\n\u00a0\r\n")}},
+            {"mimeType": "text/html", "body": {"data": b64("<p>Interview <b>Friday</b></p>")}},
+        ],
+    }
+    assert gmail.parse_message(raw)["body_text"] == "Interview Friday"
+
+
 def test_html_only_is_stripped():
     raw = raw_message("m1")
     raw["payload"] = {
@@ -130,3 +143,17 @@ def test_fetch_retries_batch_after_network_error():
 
     msgs, gone = gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
     assert sorted(m["id"] for m in msgs) == ["a", "b"]
+
+
+def test_fetch_retries_batch_after_google_auth_transport_error():
+    from google.auth.exceptions import TransportError
+    calls = {"n": 0}
+
+    def fetch(service, ids):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TransportError("offline while refreshing the access token")
+        return {i: {"id": i} for i in ids}
+
+    msgs, gone = gmail.fetch_messages(None, ["a"], fetch=fetch, sleep=lambda s: None)
+    assert [m["id"] for m in msgs] == ["a"]

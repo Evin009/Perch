@@ -9,6 +9,7 @@ from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 
 import httplib2
+from google.auth.exceptions import TransportError
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
@@ -73,9 +74,9 @@ def _find_body(part: dict, mime: str) -> str | None:
 
 
 def extract_body(payload: dict) -> str:
-    text = _find_body(payload, "text/plain")
-    if text is not None:
-        return text.strip()
+    text = (_find_body(payload, "text/plain") or "").strip()
+    if text:  # some senders add a blank plain part next to the real HTML
+        return text
     html = _find_body(payload, "text/html")
     if html is not None:
         return html_to_text(html)
@@ -107,8 +108,13 @@ def parse_message(raw: dict) -> dict:
 # ---- fetching -------------------------------------------------------------
 
 # Errors below HTTP: the request never got an answer. TimeoutError, ssl errors and
-# "Can't assign requested address" are all OSError subclasses.
-NETWORK_ERRORS = (OSError, httplib2.HttpLib2Error)
+# "Can't assign requested address" are all OSError subclasses. TransportError is
+# the same thing raised while google-auth refreshes the access token.
+NETWORK_ERRORS = (OSError, httplib2.HttpLib2Error, TransportError)
+
+
+class FetchGaveUp(RuntimeError):
+    """Retries made no progress. Temporary: try again later."""
 
 
 def _status(err: Exception) -> int | None:
@@ -181,7 +187,7 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
             # Only a pass that made no progress counts toward giving up.
             attempt = attempt + 1 if len(retry) == len(pending) else 1
             if attempt > MAX_RETRIES:
-                raise RuntimeError(f"gave up on {len(retry)} messages after {MAX_RETRIES} retries")
+                raise FetchGaveUp(f"gave up on {len(retry)} messages after {MAX_RETRIES} retries")
             # Gmail's quota is counted per minute, so short waits just retry inside
             # the same exhausted window. Wait 15s, 30s, then 60s.
             wait = min(60, 15 * 2 ** (attempt - 1)) + random.random()

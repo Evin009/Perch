@@ -17,10 +17,11 @@ from perch import db, gmail
 log = logging.getLogger(__name__)
 
 
-def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep,
-             refetch_existing: bool = False) -> dict:
-    """refetch_existing=True refreshes labels of stored messages too (used by full resync)."""
+def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
+    """During a full resync (resync_in_progress) stored messages are refetched too,
+    to refresh their labels."""
     state = db.get_sync_state(conn)
+    refetch_existing = state["resync_in_progress"]
     if state["backfill_done"]:
         log.info("backfill already done")
         return {"fetched": 0, "skipped": 0, "gone": 0, "seconds": 0.0}

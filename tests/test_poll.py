@@ -1,7 +1,11 @@
+from functools import partial
+
+import httplib2
 import pytest
+from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 
-from perch import db, poll
+from perch import config, db, poll
 from perch.auth import AuthRequired
 from perch.backfill import backfill
 from tests.fakes import FakeGmail, fake_fetch, raw_message
@@ -138,3 +142,197 @@ def test_run_forever_survives_auth_and_network_errors(conn):
     poll.run_forever(get_service, conn, interval=1, sleep=sleeps.append, max_loops=3)
     assert sleeps == [poll.AUTH_RETRY_INTERVAL, 1, 1]
     assert db.get_sync_state(conn)["last_history_id"] == "101"
+
+
+# ---- label changes on messages we do not have ------------------------------
+
+SINCE_MS = config.SYNC_SINCE * 1000
+
+
+def poll_not_spam(conn, message):
+    """One poll that only reports SPAM removed from a message we never stored."""
+    seed(conn, {"m1": raw_message("m1")})
+    box = {"x": message}
+    pages = [{"historyId": "101", "history": [
+        {"labelsRemoved": [{"message": {"id": "x"}, "labelIds": ["SPAM"]}]},
+        {"labelsAdded": [{"message": {"id": "x"}, "labelIds": ["INBOX"]}]},
+    ]}]
+    return poll.poll_once(FakeGmail(box, history_pages=pages), conn,
+                          fetch=fake_fetch(box), sleep=nosleep)
+
+
+def test_message_moved_out_of_spam_is_stored(conn):
+    stats = poll_not_spam(conn, raw_message("x", date=SINCE_MS, labels=("INBOX",)))
+    assert db.known_message_ids(conn) == {"m1", "x"}
+    assert db.labels_of(conn, "x") == {"INBOX"}
+    assert stats["added"] == 1
+
+
+@pytest.mark.parametrize("date, labels", [
+    (SINCE_MS - 1, ("INBOX",)),
+    (SINCE_MS, ("SPAM",)),
+    (SINCE_MS, ("TRASH", "STARRED")),
+])
+def test_label_change_does_not_store_old_spam_or_trash(conn, date, labels):
+    stats = poll_not_spam(conn, raw_message("x", date=date, labels=labels))
+    assert db.known_message_ids(conn) == {"m1"}
+    assert stats["added"] == 0
+    assert db.get_sync_state(conn)["last_history_id"] == "101"
+
+
+def test_label_change_then_delete_is_not_fetched(conn):
+    seed(conn, {"m1": raw_message("m1")})
+    pages = [{"historyId": "101", "history": [
+        {"labelsRemoved": [{"message": {"id": "x"}, "labelIds": ["TRASH"]}]},
+        {"messagesDeleted": [{"message": {"id": "x"}}]},
+    ]}]
+    calls = []
+    fetch = lambda s, ids: calls.append(ids) or {}
+    poll.poll_once(FakeGmail({}, history_pages=pages), conn, fetch=fetch, sleep=nosleep)
+    assert calls == []
+
+
+# ---- interrupted full resync -----------------------------------------------
+
+class Crash(Exception):
+    pass
+
+
+def resync_boxes(conn):
+    """Stored: m1 and m3 with old labels, plus one that Gmail no longer has."""
+    seed(conn, {"m1": raw_message("m1"), "m3": raw_message("m3"), "old": raw_message("old")})
+    return {"m1": raw_message("m1", labels=("INBOX", "STARRED")),
+            "m2": raw_message("m2"),
+            "m3": raw_message("m3", labels=("INBOX", "STARRED"))}
+
+
+def run_one_loop(monkeypatch, conn, box):
+    for name in ("backfill", "poll_once", "full_resync"):
+        monkeypatch.setattr(poll, name, partial(getattr(poll, name), fetch=fake_fetch(box),
+                                                sleep=nosleep))
+    svc = FakeGmail(box, history_id="900", history_pages=[{"historyId": "901"}])
+    poll.run_forever(lambda: svc, conn, sleep=nosleep, max_loops=1)
+
+
+def assert_resync_finished(conn):
+    assert db.known_message_ids(conn) == {"m1", "m2", "m3"}
+    assert db.labels_of(conn, "m1") == db.labels_of(conn, "m3") == {"INBOX", "STARRED"}
+    state = db.get_sync_state(conn)
+    assert state["resync_in_progress"] == 0
+    assert state["last_history_id"] == "901"
+
+
+def interrupt_resync_on_second_page(conn, box):
+    def crashing_fetch(service, ids):
+        if "m3" in ids:
+            raise Crash
+        return fake_fetch(box)(service, ids)
+
+    with pytest.raises(Crash):
+        poll.full_resync(FakeGmail(box, history_id="900"), conn, fetch=crashing_fetch, sleep=nosleep)
+    conn.rollback()
+
+
+def test_resync_interrupted_while_fetching_is_resumed(conn, monkeypatch):
+    box = resync_boxes(conn)
+    interrupt_resync_on_second_page(conn, box)
+    run_one_loop(monkeypatch, conn, box)
+    assert_resync_finished(conn)
+
+
+def test_resync_interrupted_before_stale_delete_is_resumed(conn, monkeypatch):
+    box = resync_boxes(conn)
+
+    def crashing_list(service):
+        raise Crash
+
+    with monkeypatch.context() as m:
+        m.setattr(poll.gmail, "list_all_message_ids", crashing_list)
+        with pytest.raises(Crash):
+            poll.full_resync(FakeGmail(box, history_id="900"), conn,
+                             fetch=fake_fetch(box), sleep=nosleep)
+    conn.rollback()
+    run_one_loop(monkeypatch, conn, box)
+    assert_resync_finished(conn)
+
+
+def test_manual_backfill_during_interrupted_resync_still_refreshes(conn, monkeypatch):
+    box = resync_boxes(conn)
+    interrupt_resync_on_second_page(conn, box)
+    backfill(FakeGmail(box), conn, fetch=fake_fetch(box), sleep=nosleep)  # `perch backfill`
+    run_one_loop(monkeypatch, conn, box)
+    assert_resync_finished(conn)
+
+
+# ---- daemon error paths ----------------------------------------------------
+
+def run_with_first_poll_failing(conn, error):
+    """Two loops. The first history call raises error. Returns (sleeps, clients built)."""
+    seed(conn, {"m1": raw_message("m1")})
+    svc = FakeGmail({}, history_pages=[{"historyId": "101"}], history_error=error)
+    sleeps, built = [], []
+
+    def get_service():
+        built.append(1)
+        return svc
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        svc.history_error = None
+
+    poll.run_forever(get_service, conn, interval=1, sleep=sleep, max_loops=2)
+    assert db.get_sync_state(conn)["last_history_id"] == "101"
+    return sleeps, len(built)
+
+
+@pytest.mark.parametrize("error", [
+    httplib2.ServerNotFoundError("Unable to find the server"),
+    TransportError("offline"),
+])
+def test_run_forever_backs_off_when_offline(conn, error):
+    sleeps, built = run_with_first_poll_failing(conn, error)
+    assert sleeps == [1, 1]
+    assert built == 1
+
+
+def test_run_forever_refresh_error_waits_for_login_with_new_client(conn):
+    sleeps, built = run_with_first_poll_failing(conn, RefreshError("invalid_grant"))
+    assert sleeps == [poll.AUTH_RETRY_INTERVAL, 1]
+    assert built == 2
+
+
+def test_run_forever_backs_off_when_fetch_gives_up(conn, monkeypatch):
+    seed(conn, {"m1": raw_message("m1")})
+
+    def offline(service, ids):
+        raise OSError("network down")
+
+    monkeypatch.setattr(poll, "poll_once", partial(poll.poll_once, fetch=offline, sleep=nosleep))
+    pages = [{"historyId": "200", "history": [{"messagesAdded": [{"message": {"id": "m2"}}]}]}]
+    sleeps = []
+    poll.run_forever(lambda: FakeGmail({}, history_pages=pages), conn, interval=1,
+                     sleep=sleeps.append, max_loops=2)
+    assert sleeps == [1, 2]
+    assert db.get_sync_state(conn)["last_history_id"] == "100"
+
+
+def test_run_forever_does_not_hide_other_runtime_errors(conn):
+    with pytest.raises(RuntimeError, match="a bug"):
+        run_with_first_poll_failing(conn, RuntimeError("a bug"))
+
+
+def test_temporary_refresh_failure_at_startup_backs_off_and_keeps_token(conn, tmp_path, monkeypatch):
+    from perch import auth
+    from tests.test_auth import FakeCreds, patch_token, temporary_failure
+
+    seed(conn, {"m1": raw_message("m1")})
+    token = tmp_path / "token.json"
+    token.write_text("old")
+    creds = FakeCreds()
+    creds.refresh = temporary_failure
+    patch_token(monkeypatch, creds)
+    sleeps = []
+    poll.run_forever(lambda: auth.get_credentials(False, tmp_path / "c.json", token), conn,
+                     interval=1, sleep=sleeps.append, max_loops=2)
+    assert sleeps == [1, 2]
+    assert token.read_text() == "old"

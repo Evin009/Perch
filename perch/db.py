@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS sync_state (
     last_history_id     TEXT,
     backfill_page_token TEXT,
     backfill_done       INTEGER NOT NULL DEFAULT 0,
-    last_sync_at        INTEGER
+    last_sync_at        INTEGER,
+    resync_in_progress  INTEGER NOT NULL DEFAULT 0  -- full resync started, not finished
 );
 INSERT OR IGNORE INTO sync_state (id) VALUES (1);
 
@@ -73,7 +74,17 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")   # off by default in SQLite
     conn.execute("PRAGMA journal_mode = WAL")  # readers do not block the writer
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that databases created with an older schema do not have."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sync_state)")}
+    if "resync_in_progress" not in columns:
+        conn.execute(
+            "ALTER TABLE sync_state ADD COLUMN resync_in_progress INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 # ---- sync state -----------------------------------------------------------
@@ -83,7 +94,8 @@ def get_sync_state(conn: sqlite3.Connection) -> sqlite3.Row:
 
 
 def update_sync_state(conn: sqlite3.Connection, **fields) -> None:
-    allowed = {"last_history_id", "backfill_page_token", "backfill_done", "last_sync_at"}
+    allowed = {"last_history_id", "backfill_page_token", "backfill_done", "last_sync_at",
+               "resync_in_progress"}
     bad = set(fields) - allowed
     if bad:
         raise ValueError(f"unknown sync_state fields: {bad}")

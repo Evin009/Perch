@@ -12,7 +12,7 @@ Token lifecycle:
 import os
 from pathlib import Path
 
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -58,9 +58,14 @@ def get_credentials(
             creds.refresh(Request())
             _save(creds, token_path)
             return creds
-        except RefreshError:
-            # Most likely the 7 day Testing-mode expiry. Token is dead; drop it.
-            token_path.unlink(missing_ok=True)
+        except RefreshError as e:
+            if str(e.args[0] if e.args else "").startswith("invalid_grant"):
+                # Most likely the 7 day Testing-mode expiry. Token is dead; drop it.
+                token_path.unlink(missing_ok=True)
+            elif not interactive:
+                # E.g. a 5xx from Google. The token may still be good, so keep it
+                # and let the daemon back off like any other network error.
+                raise TransportError(f"token refresh failed: {e}") from e
 
     if not interactive:
         raise AuthRequired("Gmail token missing or expired. Run: python -m perch auth")

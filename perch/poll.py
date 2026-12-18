@@ -12,9 +12,10 @@ fall back to a full resync.
 import logging
 import time
 
+from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 
-from perch import db, gmail
+from perch import config, db, gmail
 from perch.auth import AuthRequired
 from perch.backfill import backfill
 
@@ -46,12 +47,19 @@ def _history_pages(service, start_history_id):
             return
 
 
+def _in_sync_scope(msg: dict) -> bool:
+    """Same rule as the backfill listing: since SYNC_SINCE, not in spam or trash."""
+    return (msg["internal_date"] >= config.SYNC_SINCE * 1000
+            and not {"SPAM", "TRASH"} & set(msg["label_ids"]))
+
+
 def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
     start = db.get_sync_state(conn)["last_history_id"]
     if start is None:
         raise RuntimeError("no history cursor; run backfill first")
 
     to_fetch: dict[str, None] = {}  # ordered set
+    new_ids: set[str] = set()       # reported as added, not only as a label change
     deleted = label_changes = 0
     new_history_id = start
 
@@ -59,7 +67,9 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
         new_history_id = page.get("historyId", new_history_id)
         for record in page.get("history", []):
             for item in record.get("messagesAdded", []):
-                to_fetch[item["message"]["id"]] = None
+                mid = item["message"]["id"]
+                to_fetch[mid] = None
+                new_ids.add(mid)
             for item in record.get("messagesDeleted", []):
                 mid = item["message"]["id"]
                 to_fetch.pop(mid, None)
@@ -67,33 +77,49 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
                 deleted += 1
             for key, action in (("labelsAdded", "added"), ("labelsRemoved", "removed")):
                 for item in record.get(key, []):
-                    # Messages not stored yet are skipped here; their fetch
-                    # below returns the final labels anyway.
-                    db.change_labels(conn, item["message"]["id"], item["labelIds"], action)
+                    # Messages not stored yet (new, or moved out of spam or trash)
+                    # are fetched below, which returns the final labels anyway.
+                    mid = item["message"]["id"]
+                    if not db.message_exists(conn, mid):
+                        to_fetch[mid] = None
+                    db.change_labels(conn, mid, item["labelIds"], action)
                     label_changes += 1
 
     messages, gone = gmail.fetch_messages(service, list(to_fetch), fetch=fetch, sleep=sleep)
+    added = 0
     for raw in messages:
-        db.upsert_message(conn, gmail.parse_message(raw))
+        msg = gmail.parse_message(raw)
+        if msg["id"] in new_ids or _in_sync_scope(msg):
+            db.upsert_message(conn, msg)
+            added += 1
     for mid in gone:
         db.delete_message(conn, mid)
 
     db.update_sync_state(conn, last_history_id=str(new_history_id), last_sync_at=db.now_ms())
     conn.commit()
-    return {"added": len(messages), "deleted": deleted + len(gone), "label_changes": label_changes}
+    return {"added": added, "deleted": deleted + len(gone), "label_changes": label_changes}
 
 
 def full_resync(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
-    """Cursor too old: take a fresh cursor, refetch everything, drop what Gmail no longer has."""
-    log.warning("history cursor too old, running full resync")
+    """Cursor too old: take a fresh cursor, refetch everything, drop what Gmail no longer has.
+
+    resync_in_progress stays set until the stale delete commits, so an interrupted
+    resync continues here instead of ending as a plain backfill.
+    """
     conn.rollback()
-    db.update_sync_state(conn, last_history_id=None, backfill_done=0, backfill_page_token=None)
-    conn.commit()
-    stats = backfill(service, conn, fetch=fetch, sleep=sleep, refetch_existing=True)
+    if db.get_sync_state(conn)["resync_in_progress"]:
+        log.info("continuing interrupted full resync")
+    else:
+        log.warning("history cursor too old, running full resync")
+        db.update_sync_state(conn, last_history_id=None, backfill_done=0,
+                             backfill_page_token=None, resync_in_progress=1)
+        conn.commit()
+    stats = backfill(service, conn, fetch=fetch, sleep=sleep)
     remote = set(gmail.list_all_message_ids(service))
     stale = db.known_message_ids(conn) - remote
     for mid in stale:
         db.delete_message(conn, mid)
+    db.update_sync_state(conn, resync_in_progress=0)
     conn.commit()
     return {**stats, "removed_stale": len(stale)}
 
@@ -118,7 +144,10 @@ def run_forever(get_service, conn, interval=POLL_INTERVAL, sleep=time.sleep, max
         try:
             if service is None:
                 service = get_service()
-            if not db.get_sync_state(conn)["backfill_done"]:
+            state = db.get_sync_state(conn)
+            if state["resync_in_progress"]:
+                full_resync(service, conn)
+            elif not state["backfill_done"]:
                 backfill(service, conn)
             try:
                 stats = poll_once(service, conn)
@@ -129,12 +158,12 @@ def run_forever(get_service, conn, interval=POLL_INTERVAL, sleep=time.sleep, max
                 log.info("poll: %s", stats)
             errors = 0
             sleep(interval)
-        except AuthRequired as e:
+        except (AuthRequired, RefreshError) as e:
             conn.rollback()
             service = None
             log.error("%s (retrying in %ds)", e, AUTH_RETRY_INTERVAL)
             sleep(AUTH_RETRY_INTERVAL)
-        except (HttpError, OSError, TimeoutError) as e:
+        except (HttpError, gmail.FetchGaveUp, *gmail.NETWORK_ERRORS) as e:
             conn.rollback()
             errors += 1
             wait = min(MAX_ERROR_BACKOFF, interval * 2 ** (errors - 1))

@@ -16,7 +16,8 @@ _LAST_RECEIVED = """
     SELECT MAX(m.internal_date) FROM messages m
     WHERE m.thread_id = ?
       AND NOT EXISTS (SELECT 1 FROM message_labels l
-                      WHERE l.message_id = m.id AND l.label_id = 'SENT')
+                      WHERE l.message_id = m.id
+                        AND l.label_id IN ('SENT', 'DRAFT', 'SPAM', 'TRASH'))
 """
 
 

@@ -72,3 +72,36 @@ def test_delete_cascades_to_labels(conn):
 def test_label_change_on_unknown_message_is_ignored(conn):
     db.change_labels(conn, "nope", ["STARRED"], "added")
     assert conn.execute("SELECT COUNT(*) FROM label_events").fetchone()[0] == 0
+
+
+OLD_SYNC_STATE = """
+CREATE TABLE sync_state (
+    id                  INTEGER PRIMARY KEY CHECK (id = 1),
+    last_history_id     TEXT,
+    backfill_page_token TEXT,
+    backfill_done       INTEGER NOT NULL DEFAULT 0,
+    last_sync_at        INTEGER
+);
+INSERT INTO sync_state VALUES (1, '555', NULL, 1, 42);
+"""
+
+
+def test_old_database_gains_resync_column_and_keeps_data(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    # The old schema: today's other tables plus the old sync_state.
+    old.executescript(OLD_SYNC_STATE + db.SCHEMA)
+    old.execute("INSERT INTO threads VALUES ('t1', 1000)")
+    old.execute("INSERT INTO messages (id, thread_id, internal_date, raw_json, fetched_at) "
+                "VALUES ('m1', 't1', 1000, '{}', 1)")
+    old.commit()
+    old.close()
+
+    for _ in range(2):  # the second connect must not migrate again
+        conn = db.connect(path)
+        assert dict(db.get_sync_state(conn)) == {
+            "id": 1, "last_history_id": "555", "backfill_page_token": None,
+            "backfill_done": 1, "last_sync_at": 42, "resync_in_progress": 0,
+        }
+        assert db.known_message_ids(conn) == {"m1"}
+        conn.close()

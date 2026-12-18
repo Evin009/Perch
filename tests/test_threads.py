@@ -46,3 +46,14 @@ def test_not_replied_when_nothing_sent(conn):
 def test_thread_i_started_counts_as_waiting_on_them(conn):
     load(conn, raw_message("out1", thread="t", date=1, labels=("SENT",)))
     assert threads.waiting_on_them(conn, "t")
+
+
+@pytest.mark.parametrize("label", ["DRAFT", "SPAM", "TRASH"])
+def test_draft_spam_and_trash_do_not_count_as_received(conn, label):
+    load(conn,
+         raw_message("in1", thread="t", date=1, labels=("INBOX",)),
+         raw_message("out1", thread="t", date=2, labels=("SENT",)),
+         raw_message("x1", thread="t", date=3, labels=(label,)))
+    assert threads.last_received_at(conn, "t") == 1
+    assert threads.did_i_reply(conn, "t")
+    assert threads.waiting_on_them(conn, "t")
