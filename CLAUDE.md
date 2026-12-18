@@ -19,8 +19,9 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 - Stop and ask only for: a product or design decision, deleting or changing my real data, or a merge to `main`.
 
 ## Every PR
-1. Run a fresh `pr-reviewer` agent (PR Reviewer Agent). It files bugs as labeled issues.
-2. Run a fresh `issue-fixer` agent (Issues Fixer + Tester) on the important issues. Each fix needs a test.
+Use my two open terminal sessions, "PR Reviewer" and "Fixer + Tester". Message them directly, do not spawn new agents. Their roles are in `.claude/agents/`.
+1. PR Reviewer reviews a frozen copy of the PR and files bugs as labeled issues.
+2. Pass each important issue to Fixer + Tester as soon as it is filed, while the review goes on. One fix at a time: review and commit it before sending the next. Each fix needs a test.
 3. Review all the changes yourself. Close the fixed issues and tell me.
 4. Summarize both agents' work in a few short lines and ask me to approve the merge.
 
