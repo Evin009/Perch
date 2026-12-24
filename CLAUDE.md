@@ -1,6 +1,6 @@
 # Instructions for Claude
 
-Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md). Phases and tasks in [BUILD_PLAN.md](BUILD_PLAN.md).
+Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md). Phases and tasks in [BUILD_PLAN.md](BUILD_PLAN.md). Agent team in [AGENTS.md](AGENTS.md).
 
 ## Role
 - I am the FDE. I decide features, expectations, and the final system design. I do not write code.
@@ -19,11 +19,7 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 - Stop and ask only for: a product or design decision, deleting or changing my real data, or a merge to `main`.
 
 ## Every PR
-Use my two open terminal sessions, "PR Reviewer" and "Fixer + Tester". Message them directly, do not spawn new agents. Their roles are in `.claude/agents/`.
-1. PR Reviewer reviews a frozen copy of the PR and files bugs as labeled issues.
-2. Pass each important issue to Fixer + Tester as soon as it is filed, while the review goes on. One fix at a time: review and commit it before sending the next. Each fix needs a test.
-3. Review all the changes yourself. Close the fixed issues and tell me.
-4. Summarize both agents' work in a few short lines and ask me to approve the merge.
+Follow [AGENTS.md](AGENTS.md): message my open "PR Reviewer" and "Fixer + Tester" terminal sessions, do not spawn new agents. Review and fixing run in parallel, one fix at a time, each with a test. Close the fixed issues, summarize both agents' work in a few short lines, and ask me to approve the merge.
 
 ## Style
 - Direct and short. No em dashes.
