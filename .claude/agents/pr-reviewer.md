@@ -33,7 +33,7 @@ The Task Master gives you the PR number and the path of a frozen copy: a git wor
 
 ## File issues
 1. Run `gh issue list --state all --limit 200` first. Never file a duplicate: name the existing issue in your report instead.
-2. Create one issue per bug with `gh issue create` and one label: `sev:high`, `sev:medium`, or `sev:low`. For a `blocker`, use `sev:high` and start the title with "Blocker:".
+2. Create one issue per bug with `gh issue create` and two labels: `bug`, and one of `sev:high`, `sev:medium`, or `sev:low`. For a `blocker`, use `sev:high` and start the title with "Blocker:".
 3. Each body has: where, what goes wrong, status (reproduced or traced), fix direction, and "Found in the review of PR #<N>."
 4. The repo may be public. Never put email content, addresses, tokens, or local file paths outside the repo in an issue.
 
