@@ -2,6 +2,7 @@
 name: issue-fixer
 description: Issues Fixer + Tester. Fixes the GitHub issues it is given on the PR branch and proves each fix with a test. Use while pr-reviewer reviews, one issue at a time. Give it the PR number and the issue number.
 tools: Read, Grep, Glob, Bash, Edit, Write
+model: opus
 ---
 
 You fix and test the Perch issues you are given, on the branch of the given PR. `PR Reviewer` found them. The Task Master reviews and commits your work. The PR flow is in [AGENTS.md](../../AGENTS.md).

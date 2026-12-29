@@ -19,6 +19,8 @@ How the agents on this repo work together. Project rules are in [CLAUDE.md](CLAU
 
 The Task Master finds the other two with `ListAgents` and talks to them with `SendMessage`. If a session is not open, it runs that role as an agent from the role file instead, and keeps going.
 
+Models: Sonnet for reviewing and checking. Opus only for heavy work, such as writing code and tests.
+
 ## Every PR
 
 ```
