@@ -1,6 +1,6 @@
 # Instructions for Claude
 
-Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md). Phases and tasks in [BUILD_PLAN.md](BUILD_PLAN.md).
+Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md). Phases and tasks in [BUILD_PLAN.md](BUILD_PLAN.md). Agent team in [AGENTS.md](AGENTS.md).
 
 ## Role
 - I am the FDE. I decide features, expectations, and the final system design. I do not write code.
@@ -16,13 +16,10 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 ## During a phase
 - Keep going without stopping at every step. No quizzes.
 - Notify me of each key task and step in a line or two.
-- Stop and ask only for: a product or design decision, deleting or changing my real data, or a merge to `main`.
+- Stop and ask only for: a product or design decision, or deleting or changing my real data.
 
 ## Every PR
-1. Run a fresh `pr-reviewer` agent (PR Reviewer Agent). It files bugs as labeled issues.
-2. Run a fresh `issue-fixer` agent (Issues Fixer + Tester) on the important issues. Each fix needs a test.
-3. Review all the changes yourself. Close the fixed issues and tell me.
-4. Summarize both agents' work in a few short lines and ask me to approve the merge.
+Follow [AGENTS.md](AGENTS.md): use my open "PR Reviewer" and "Fixer + Tester" terminal sessions, or run those roles as agents if they are not open. Review and fixing run in parallel, one fix at a time, each with a test. Close the fixed issues, summarize both agents' work in a few short lines, then check the work and merge the PR. Report to me and get my approval before starting the next piece of work.
 
 ## Style
 - Direct and short. No em dashes.
@@ -40,7 +37,7 @@ Perch: on-device Gmail agent with a menu bar bird. Design in [plan.md](plan.md).
 - One branch per phase, named as in `BUILD_PLAN.md` (e.g. `phase-1-ingest`), cut from `main`.
 - Commit and push on phase branches as you go. Never push straight to `main`.
 - When a phase is done: open a PR to `main` using the template in `BUILD_PLAN.md`. Short sentences only.
-- Merge only after I approve.
+- The Task Master merges after the review flow in [AGENTS.md](AGENTS.md) is done.
 - **Never add Claude as a contributor.** No `Co-Authored-By: Claude` lines in commits, no "Generated with Claude Code" lines in PRs. Commits are authored by me only.
 
 ## Results
