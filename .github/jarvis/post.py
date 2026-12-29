@@ -47,6 +47,10 @@ def quiet(text: str) -> str:
     return re.sub(r"@(?=\w)", "@\u200b", text)
 
 
+def place(bug: dict) -> str:
+    return f"`{quiet(bug['path']).replace('`', '')}:{bug['line']}`"
+
+
 def stop_if_secret(text: str) -> None:
     """The review is public. Post nothing at all if it holds something like a login."""
     if SECRET.search(text):
@@ -69,11 +73,11 @@ def build_review(answer: dict, diff: str, sha: str, repo: str, can_approve: bool
     out = [f"{logo}\n\n# {verdict(bugs)}", quiet(answer["summary"]) + '\n<br clear="left">']
     if bugs:
         out.append("**Bugs**\n" + "\n".join(
-            f"- {SEVERITY[b['severity']]}: {quiet(b['title'])} (`{b['path']}:{b['line']}`)" for b in bugs))
+            f"- {SEVERITY[b['severity']]}: {quiet(b['title'])} ({place(b)})" for b in bugs))
     else:
         out.append("**No bugs found.**")
     for b in other:  # not on a changed line, so it cannot be an inline comment
-        out.append(f"**{quiet(b['title'])}** (`{b['path']}:{b['line']}`)\n\n{quiet(b['body'])}")
+        out.append(f"**{quiet(b['title'])}** ({place(b)})\n\n{quiet(b['body'])}")
     out.append("**What I checked**\n" + "\n".join(
         f"- **{quiet(c['area'])}:** {quiet(c['note'])}" for c in answer["checked"]))
     if answer["not_checked"]:

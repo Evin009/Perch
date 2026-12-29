@@ -87,8 +87,8 @@ def test_verdict_comes_from_the_bugs(severities, expected):
 
 
 def test_images_and_html_in_the_answer_do_not_load():
-    review = post.build_review(answer(summary='![x](https://e.com/a) <img src="https://e.com/b">'),
-                               DIFF, "abc1234567", "me/repo")
+    bad = '![x](https://e.com/a) <img src="https://e.com/b">'
+    review = post.build_review(answer(summary=bad, bugs=[bug("`" + bad, 1)]), DIFF, "abc1234567", "me/repo")
     assert "![" not in review["body"]
     assert review["body"].count("<img") == 1  # only the logo
 
