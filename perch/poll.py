@@ -1,9 +1,11 @@
 """Incremental sync with the Gmail History API.
 
 Each poll asks Gmail "what changed since history X?" and applies it:
-new messages, deletions, label changes. The whole poll is one transaction and
-the cursor only moves forward on commit. A crash mid-poll replays the same
-changes next time, and every step is idempotent, so nothing is lost or doubled.
+new messages, deletions, label changes. All network calls come first, then one
+short transaction writes everything, so the database is never locked while we
+wait for Gmail. The cursor only moves forward on commit. A crash mid-poll
+replays the same changes next time, and every step is idempotent, so nothing is
+lost or doubled.
 
 Gmail keeps history for roughly a week. An older cursor returns 404, and we
 fall back to a full resync.
@@ -60,6 +62,8 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
 
     to_fetch: dict[str, None] = {}  # ordered set
     new_ids: set[str] = set()       # reported as added, not only as a label change
+    changes: list[tuple] = []       # (message id, label ids, action), in Gmail's order
+    deleted_ids: set[str] = set()
     deleted = label_changes = 0
     new_history_id = start
 
@@ -73,19 +77,27 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
             for item in record.get("messagesDeleted", []):
                 mid = item["message"]["id"]
                 to_fetch.pop(mid, None)
-                db.delete_message(conn, mid)
+                changes.append((mid, None, "deleted"))
+                deleted_ids.add(mid)
                 deleted += 1
             for key, action in (("labelsAdded", "added"), ("labelsRemoved", "removed")):
                 for item in record.get(key, []):
                     # Messages not stored yet (new, or moved out of spam or trash)
                     # are fetched below, which returns the final labels anyway.
                     mid = item["message"]["id"]
-                    if not db.message_exists(conn, mid):
+                    if mid in deleted_ids or not db.message_exists(conn, mid):
                         to_fetch[mid] = None
-                    db.change_labels(conn, mid, item["labelIds"], action)
+                    changes.append((mid, item["labelIds"], action))
                     label_changes += 1
 
     messages, gone = gmail.fetch_messages(service, list(to_fetch), fetch=fetch, sleep=sleep)
+
+    # Writes start here. No network calls from here to the commit.
+    for mid, label_ids, action in changes:
+        if action == "deleted":
+            db.delete_message(conn, mid)
+        else:
+            db.change_labels(conn, mid, label_ids, action)
     added = 0
     for raw in messages:
         msg = gmail.parse_message(raw)

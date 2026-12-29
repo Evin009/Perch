@@ -1,6 +1,7 @@
 """Thin layer over the Gmail API: build the client, fetch in batches, parse."""
 
 import base64
+import http.client
 import json
 import logging
 import random
@@ -109,8 +110,9 @@ def parse_message(raw: dict) -> dict:
 
 # Errors below HTTP: the request never got an answer. TimeoutError, ssl errors and
 # "Can't assign requested address" are all OSError subclasses. TransportError is
-# the same thing raised while google-auth refreshes the access token.
-NETWORK_ERRORS = (OSError, httplib2.HttpLib2Error, TransportError)
+# the same thing raised while google-auth refreshes the access token. HTTPException
+# covers a connection cut in the middle of an answer, such as IncompleteRead.
+NETWORK_ERRORS = (OSError, http.client.HTTPException, httplib2.HttpLib2Error, TransportError)
 
 
 class FetchGaveUp(RuntimeError):
