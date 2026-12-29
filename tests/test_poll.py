@@ -1,4 +1,5 @@
 import http.client
+import sqlite3
 from functools import partial
 
 import httplib2
@@ -338,3 +339,54 @@ def test_temporary_refresh_failure_at_startup_backs_off_and_keeps_token(conn, tm
                      interval=1, sleep=sleeps.append, max_loops=2)
     assert sleeps == [1, 2]
     assert token.read_text() == "old"
+
+
+def test_poll_does_not_lock_the_database_while_it_waits_for_gmail(conn, tmp_path):
+    box = {"m1": raw_message("m1", labels=("INBOX", "UNREAD")), "m2": raw_message("m2")}
+    seed(conn, box)
+    del box["m2"]
+    box["m3"] = raw_message("m3")
+    pages = [
+        {"historyId": "101", "nextPageToken": "1", "history": [
+            {"labelsRemoved": [{"message": {"id": "m1"}, "labelIds": ["UNREAD"]}]},
+            {"messagesDeleted": [{"message": {"id": "m2"}}]},
+        ]},
+        {"historyId": "102", "history": [{"messagesAdded": [{"message": {"id": "m3"}}]}]},
+    ]
+    waits = []
+
+    def another_program_writes(where):
+        other = sqlite3.connect(tmp_path / "t.db", timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")  # "database is locked" if the poll holds the lock
+            other.rollback()
+            waits.append(where)
+        finally:
+            other.close()
+
+    class Service(FakeGmail):
+        def history(self):
+            another_program_writes("history")
+            return super().history()
+
+    def fetch(service, ids):
+        another_program_writes("fetch")
+        return fake_fetch(box)(service, ids)
+
+    stats = poll.poll_once(Service(box, history_pages=pages), conn, fetch=fetch, sleep=nosleep)
+    assert waits == ["history", "history", "fetch"]
+    assert stats == {"added": 1, "deleted": 1, "label_changes": 1}
+    assert db.known_message_ids(conn) == {"m1", "m3"}
+    assert db.labels_of(conn, "m1") == {"INBOX"}
+
+
+def test_label_change_after_delete_in_same_poll_stays_deleted(conn):
+    box = {"m1": raw_message("m1")}
+    seed(conn, box)
+    pages = [{"historyId": "101", "history": [
+        {"messagesDeleted": [{"message": {"id": "m1"}}]},
+        {"labelsAdded": [{"message": {"id": "m1"}, "labelIds": ["STARRED"]}]},
+    ]}]
+    poll.poll_once(FakeGmail({}, history_pages=pages), conn, fetch=fake_fetch({}), sleep=nosleep)
+    assert db.known_message_ids(conn) == set()
+    assert conn.execute("SELECT COUNT(*) FROM label_events").fetchone()[0] == 0
