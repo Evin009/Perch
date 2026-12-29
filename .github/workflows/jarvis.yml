@@ -60,7 +60,7 @@ jobs:
           # The diff of the exact commit under review, even if someone pushes meanwhile.
           gh api "repos/$GH_REPO/compare/$BASE_SHA...$HEAD_SHA" -H "Accept: application/vnd.github.diff" > .jarvis/diff.patch
           # Only the bot's own reviews and comments, plus the owner's replies.
-          mine='[.[] | select(.user.login == "github-actions[bot]" or .user.login == "jarvis-review[bot]" or .author_association == "OWNER") | {who: .user.login, path, line, body, at: (.submitted_at // .created_at)}]'
+          mine='[.[] | select(.user.login == "github-actions[bot]" or (.user.login | test("^jarv[ei]s-review\\[bot\\]$")) or .author_association == "OWNER") | {who: .user.login, path, line, body, at: (.submitted_at // .created_at)}]'
           jq -s add <(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" --jq "$mine") \
                     <(gh api --paginate "repos/$GH_REPO/pulls/$PR/comments" --jq "$mine") \
                     <(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq "$mine") > .jarvis/previous.json
