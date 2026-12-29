@@ -35,7 +35,7 @@ Target machine: M3 MacBook, 16 GB RAM.
 
 ## Status
 
-Phase 1: Ingest. See [BUILD_PLAN.md](BUILD_PLAN.md) for all phases.
+Phase 2: Local engine. Built and measured, in review. The model does not read synced mail yet, that is Phase 3. See [BUILD_PLAN.md](BUILD_PLAN.md) for all phases.
 
 ## Results
 
@@ -46,7 +46,7 @@ Filled in only with measured numbers as each phase ships.
 | Backfill time | Not measured yet | Needs one uninterrupted run from an empty database |
 | Emails synced | 42,356 | `perch status` on 2026-12-18, mail since 2024-01-01, no spam or trash listed |
 | Missed emails | 0 of 42,355 | `perch verify` on 2026-12-18: Gmail message ids compared with the database |
-| Engine tok/s (CPU / MPS / llama.cpp) | | |
+| Engine tok/s (CPU / MPS / llama.cpp) | See [Engine speed](#engine-speed) | `perch/engine/bench_generate.py` on 2026-12-18 |
 | Classifier accuracy (0.8B / 2B) | | |
 | Emails/sec (naive / batched / quantized) | | |
 | Email-to-alert latency | | |
@@ -54,8 +54,28 @@ Filled in only with measured numbers as each phase ships.
 | Scam precision / recall | | |
 | Daemon idle CPU / RAM | | |
 
+### Engine speed
+
+Our own PyTorch engine against llama.cpp 1.2.0, with a 1,024 token prompt.
+
+| Model | Engine | Runs on | Tokens per second | Time to first token | Memory |
+|---|---|---|---|---|---|
+| 0.8B | Ours | GPU (MPS) | 44.3 | 0.59 s | 2.78 GB |
+| 0.8B | llama.cpp | GPU (Metal) | 50.2 | 0.52 s | 2.26 GB |
+| 0.8B | Ours | CPU | 14.9 | 1.42 s | 3.59 GB |
+| 0.8B | llama.cpp | CPU | 18.5 | 3.04 s | 1.82 GB |
+| 2B | Ours | GPU (MPS) | 21.6 | 1.22 s | 4.56 GB |
+| 2B | llama.cpp | GPU (Metal) | 23.9 | 1.13 s | 4.84 GB |
+| 2B | Ours | CPU | Not measured | Not measured | Not measured |
+| 2B | llama.cpp | CPU | 6.9 | 5.50 s | 3.96 GB |
+
+Measured on 2026-12-18 on an M3 MacBook with 16 GB RAM, on power, with everyday apps open. Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy. Tokens per second does not include the time to first token. Memory is what macOS charges the engine's process for, GPU memory included. Weights are bf16 on the GPU. On the CPU they are float32 for ours and f16 for llama.cpp, the faster type for each.
+
+Other prompt lengths and the output checks are in [benchmarks/README.md](benchmarks/README.md).
+
 ## Docs
 
 - [plan.md](plan.md): full design
 - [BUILD_PLAN.md](BUILD_PLAN.md): phases, branches, tasks
 - [CLAUDE.md](CLAUDE.md): how Claude works on this repo
+- [AGENTS.md](AGENTS.md): the agent team and the PR flow
