@@ -155,3 +155,9 @@ def test_says_if_the_whole_answer_was_streamed(fake):
         assert not llama.streamed
         llama.greedy([5], 1)
         assert llama.streamed
+
+
+def test_server_keeps_no_old_prompts_in_memory(fake):
+    with fake() as llama:
+        args = llama.process.args
+    assert args[args.index("--cache-ram") + 1] == "0"

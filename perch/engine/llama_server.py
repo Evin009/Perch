@@ -33,6 +33,8 @@ class LlamaServer:
         self.process = subprocess.Popen(
             [binary, "--model", str(gguf_path), "--host", "127.0.0.1", "--port", str(self.port),
              "--offline", "--ctx-size", str(context), "--parallel", "1", "--fit", "off",
+             # No copies of old prompts. The default keeps up to 8 GB of them, and we never reuse one.
+             "--cache-ram", "0",
              # Load the weights into real memory. With mmap they would not be counted.
              "--load-mode", "none", *gpu],
             stdout=self._log, stderr=subprocess.STDOUT)
