@@ -1,3 +1,4 @@
+import http.client
 from functools import partial
 
 import httplib2
@@ -288,6 +289,7 @@ def run_with_first_poll_failing(conn, error):
 @pytest.mark.parametrize("error", [
     httplib2.ServerNotFoundError("Unable to find the server"),
     TransportError("offline"),
+    http.client.IncompleteRead(b"half an answer"),
 ])
 def test_run_forever_backs_off_when_offline(conn, error):
     sleeps, built = run_with_first_poll_failing(conn, error)

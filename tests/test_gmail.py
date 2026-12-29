@@ -1,3 +1,4 @@
+import http.client
 import json
 
 import pytest
@@ -157,3 +158,20 @@ def test_fetch_retries_batch_after_google_auth_transport_error():
 
     msgs, gone = gmail.fetch_messages(None, ["a"], fetch=fetch, sleep=lambda s: None)
     assert [m["id"] for m in msgs] == ["a"]
+
+
+@pytest.mark.parametrize("error", [
+    http.client.IncompleteRead(b"half an answer"),
+    http.client.BadStatusLine(""),
+])
+def test_fetch_retries_batch_when_connection_is_cut_mid_response(error):
+    calls = {"n": 0}
+
+    def fetch(service, ids):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise error
+        return {i: {"id": i} for i in ids}
+
+    msgs, gone = gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
+    assert sorted(m["id"] for m in msgs) == ["a", "b"]
