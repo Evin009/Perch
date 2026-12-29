@@ -37,7 +37,7 @@ Then review the whole diff again. Do not invent new small bugs to keep the revie
 - `bugs`: worst first. `path` and `line` point to the new version of the file, on a line the diff adds or shows. `body` says what goes wrong with a concrete example, then how to fix it in one sentence.
 - `not_checked`: what you could not check. You cannot run code, so never say you ran the tests.
 
-The verdict comes from the bugs. Any `blocker`, `high`, or `medium` bug means "Changes needed". Only `low` bugs, or none, means "Approve".
+The verdict comes from the bugs. Any `blocker`, `high`, or `medium` bug means "Changes needed". Only `low` bugs, or none, means "Approved".
 
 Severity:
 - `blocker`: the phase cannot run or cannot be measured.

@@ -67,18 +67,35 @@ def test_refused_line_comment_does_not_lose_the_review(monkeypatch):
     assert sent[1]["comments"] == [] and "Why." in sent[1]["body"]
 
 
-def test_never_approves_and_never_pings_people():
+def test_does_not_ping_people():
     review = post.build_review(answer(summary="Ask @someone"), DIFF, "abc1234567", "me/repo")
-    assert review["event"] == "COMMENT"
     assert "@someone" not in review["body"]
     assert "No bugs found" in review["body"]
 
 
 @pytest.mark.parametrize("severities, expected", [
-    ([], "Approve"), (["low", "low"], "Approve"),
-    (["medium"], "Changes needed"), (["low", "high"], "Changes needed"), (["blocker"], "Changes needed"),
+    ([], "APPROVED"), (["low", "low"], "APPROVED"),
+    (["medium"], "CHANGES NEEDED"), (["low", "high"], "CHANGES NEEDED"), (["blocker"], "CHANGES NEEDED"),
 ])
 def test_verdict_comes_from_the_bugs(severities, expected):
-    review = post.build_review(answer(bugs=[bug("a.py", 11, s) for s in severities]),
+    bugs = answer(bugs=[bug("a.py", 11, s) for s in severities])
+    review = post.build_review(bugs, DIFF, "abc1234567", "me/repo", can_approve=True)
+    assert f"**{expected}**" in review["body"]
+    assert review["event"] == ("APPROVE" if expected == "APPROVED" else "COMMENT")
+    # The github-actions account may not approve, so there it stays a comment.
+    assert post.build_review(bugs, DIFF, "abc1234567", "me/repo")["event"] == "COMMENT"
+
+
+def test_images_and_html_in_the_answer_do_not_load():
+    review = post.build_review(answer(summary='![x](https://e.com/a) <img src="https://e.com/b">'),
                                DIFF, "abc1234567", "me/repo")
-    assert f"Jarvis: {expected}" in review["body"].replace("✅ ", "").replace("🛠️ ", "")
+    assert "![" not in review["body"]
+    assert review["body"].count("<img") == 1  # only the logo
+
+
+@pytest.mark.parametrize("secret", [
+    "sk-ant-" + "oat01-abcdefgh", "ghs_" + "a" * 36, "-----BEGIN RSA " + "PRIVATE KEY-----"])
+def test_a_review_with_a_secret_is_not_posted(secret):
+    with pytest.raises(SystemExit):
+        post.stop_if_secret(f'{{"summary": "{secret}"}}')
+    post.stop_if_secret('{"summary": "ANTHROPIC_API_KEY is missing"}')

@@ -1,6 +1,6 @@
 """Turns Jarvis's answer into one GitHub review with comments on the lines.
 
-Always posts a plain comment review. Jarvis never approves or blocks a PR.
+With no bug above low, Jarvis approves the PR. Otherwise it comments. It never blocks a merge.
 `--dry-run` prints the review instead of posting it.
 """
 
@@ -11,10 +11,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-APPROVE, CHANGES = "✅ Approve", "🛠️ Changes needed"
+APPROVE, CHANGES = "✅ **APPROVED**", "🛠️ **CHANGES NEEDED**"
 SEVERITY = {"blocker": "🔴 Blocker", "high": "🟠 High", "medium": "🟡 Medium", "low": "⚪ Low"}
 RERUN = "Add the `jarvis` label for another review."
 LOGO = "https://raw.githubusercontent.com/{repo}/{sha}/.github/jarvis/logo.png"
+
+
+SECRET = re.compile(r"sk-ant-[\w-]{8}|gh[opsur]_\w{16}|github_pat_\w{16}|ya29\.[\w-]{16}|GOCSPX-[\w-]{8}"
+                    r"|BEGIN [A-Z ]*PRIVATE KEY")
 
 
 def commentable_lines(diff: str) -> set[tuple[str, int]]:
@@ -38,8 +42,15 @@ def commentable_lines(diff: str) -> set[tuple[str, int]]:
 
 
 def quiet(text: str) -> str:
-    """Stop @names from notifying people."""
+    """Stop @names from notifying people, and images from loading other sites."""
+    text = text.replace("![", "!\u200b[").replace("<", "&lt;")
     return re.sub(r"@(?=\w)", "@\u200b", text)
+
+
+def stop_if_secret(text: str) -> None:
+    """The review is public. Post nothing at all if it holds something like a login."""
+    if SECRET.search(text):
+        sys.exit("The review looks like it holds a secret, so it was not posted.")
 
 
 def verdict(bugs: list[dict]) -> str:
@@ -47,7 +58,7 @@ def verdict(bugs: list[dict]) -> str:
     return APPROVE if all(b["severity"] == "low" for b in bugs) else CHANGES
 
 
-def build_review(answer: dict, diff: str, sha: str, repo: str) -> dict:
+def build_review(answer: dict, diff: str, sha: str, repo: str, can_approve: bool = False) -> dict:
     """An empty diff puts every bug in the body."""
     allowed = commentable_lines(diff)
     bugs = answer["bugs"]
@@ -55,7 +66,7 @@ def build_review(answer: dict, diff: str, sha: str, repo: str) -> dict:
     other = [b for b in bugs if b not in inline]
 
     logo = f'<img src="{LOGO.format(repo=repo, sha=sha)}" width="64" align="left" alt="Jarvis logo">'
-    out = [f"{logo}\n\n## Jarvis: {verdict(bugs)}", quiet(answer["summary"]) + '\n<br clear="left">']
+    out = [f"{logo}\n\n# {verdict(bugs)}", quiet(answer["summary"]) + '\n<br clear="left">']
     if bugs:
         out.append("**Bugs**\n" + "\n".join(
             f"- {SEVERITY[b['severity']]}: {quiet(b['title'])} (`{b['path']}:{b['line']}`)" for b in bugs))
@@ -70,7 +81,7 @@ def build_review(answer: dict, diff: str, sha: str, repo: str) -> dict:
     out.append(f"<sub>Reviewed {sha[:7]}. {RERUN}</sub>")
     return {
         "commit_id": sha,
-        "event": "COMMENT",
+        "event": "APPROVE" if can_approve and verdict(bugs) == APPROVE else "COMMENT",
         "body": "\n\n".join(out),
         "comments": [{"path": b["path"], "line": b["line"], "side": "RIGHT",
                       "body": f"**{SEVERITY[b['severity']]}: {quiet(b['title'])}**\n\n{quiet(b['body'])}"}
@@ -91,11 +102,11 @@ def send(review: dict) -> bool:
     sys.exit("Could not post the review.")
 
 
-def post(answer: dict, diff: str, sha: str, repo: str) -> dict:
+def post(answer: dict, diff: str, sha: str, repo: str, can_approve: bool = False) -> dict:
     """One refused line comment makes GitHub drop the whole review, so then post it without any."""
-    review = build_review(answer, diff, sha, repo)
+    review = build_review(answer, diff, sha, repo, can_approve)
     if not send(review):
-        review = build_review(answer, "", sha, repo)
+        review = build_review(answer, "", sha, repo, can_approve)
         if not send(review):
             sys.exit("GitHub refused the review twice.")
     return review
@@ -104,8 +115,9 @@ def post(answer: dict, diff: str, sha: str, repo: str) -> dict:
 def main() -> None:
     if not os.environ.get("REVIEW"):
         sys.exit("Jarvis gave no answer. See the Review step above.")
+    stop_if_secret(os.environ["REVIEW"])
     args = (json.loads(os.environ["REVIEW"]), Path(".jarvis/diff.patch").read_text(errors="replace"),
-            os.environ["HEAD_SHA"], os.environ["GH_REPO"])
+            os.environ["HEAD_SHA"], os.environ["GH_REPO"], os.environ.get("CAN_APPROVE") == "true")
     if "--dry-run" in sys.argv:
         print(json.dumps(build_review(*args), indent=2, ensure_ascii=False))
         return
