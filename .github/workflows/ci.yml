@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: macos-latest  # Perch only runs on a Mac
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Check the launchd template
+        run: plutil -lint launchd/com.perch.daemon.plist.template
+
+  repo:
+    name: Secrets and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: No secrets, databases, or model weights in git
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(credentials\.json|token\.json|\.env(\..*)?)$|\.(db|sqlite3?|db-(wal|shm|journal)|gguf|safetensors|bin)$' || true)
+          if [ -n "$bad" ]; then
+            echo "These files must not be committed:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Shell scripts parse
+        run: for f in scripts/*.sh; do bash -n "$f"; done

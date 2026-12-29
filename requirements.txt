@@ -1,5 +1,8 @@
 google-api-python-client==2.204.1
-google-auth==2.63.7
 google-auth-httplib2==0.4.4
 google-auth-oauthlib==1.6.0
+google-auth==2.63.7
+psutil==7.2.2
 pytest==9.2.0
+torch==2.16.0
+transformers==5.27.1
