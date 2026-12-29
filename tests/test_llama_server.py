@@ -9,7 +9,8 @@ from perch.engine.llama_server import LlamaServer
 
 FAKE = """
 import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 
 if "{mode}" == "crash":
     print("cannot load model")
@@ -38,7 +39,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 port = int(sys.argv[sys.argv.index("--port") + 1])
-HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+# Not HTTPServer: it does a reverse DNS lookup before it listens, which hangs on GitHub's Macs.
+TCPServer.allow_reuse_address = True
+TCPServer(("127.0.0.1", port), Handler).serve_forever()
 """
 
 
