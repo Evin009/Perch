@@ -79,6 +79,7 @@ class LlamaServer:
 
         llama.cpp also stops by itself right after the model's end token
         (included). ignore_eos=True turns this off.
+        Raises RuntimeError if the context fills up before the answer is done.
         """
         if not prompt_ids:
             raise ValueError("expected a non-empty prompt")
@@ -103,6 +104,11 @@ class LlamaServer:
                 if "error" in event:
                     raise RuntimeError(f"llama-server error: {event['error']}")
                 if event.get("stop"):
+                    # "limit" means max_new_tokens or a full context. Only the first is a whole answer.
+                    if event["stop_type"] == "limit" and event["tokens_predicted"] < max_new_tokens:
+                        raise RuntimeError(
+                            f"llama-server context is full: {len(prompt_ids)} prompt tokens left room "
+                            f"for {event['tokens_predicted']} of {max_new_tokens} new tokens")
                     return new
                 for token in event["tokens"]:
                     new.append(token)

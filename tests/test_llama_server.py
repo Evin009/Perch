@@ -27,10 +27,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         last = body["prompt"][-1]
-        for i in range(body["n_predict"]):
+        # Like the real server: a full context ends the answer with "limit" too.
+        count = min(body["n_predict"], context - len(body["prompt"]))
+        for i in range(count):
             self.event({{"tokens": [last + 1 + i], "stop": False}})
         if "{mode}" != "cut":
-            self.event({{"tokens": [], "stop": True}})
+            self.event({{"tokens": [], "stop": True, "tokens_predicted": count,
+                        "stop_type": "eos" if "{mode}" == "eos" else "limit"}})
 
     def event(self, data):
         self.wfile.write(b"data: " + json.dumps(data).encode() + b"\\n\\n")
@@ -39,6 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 port = int(sys.argv[sys.argv.index("--port") + 1])
+context = int(sys.argv[sys.argv.index("--ctx-size") + 1])
 # Not HTTPServer: it does a reverse DNS lookup before it listens, which hangs on GitHub's Macs.
 TCPServer.allow_reuse_address = True
 TCPServer(("127.0.0.1", port), Handler).serve_forever()
@@ -47,14 +51,14 @@ TCPServer(("127.0.0.1", port), Handler).serve_forever()
 
 @pytest.fixture
 def fake(tmp_path):
-    def make(mode="ok"):
+    def make(mode="ok", context=8192):
         script = tmp_path / f"fake_{mode}.py"
         script.write_text(FAKE.format(mode=mode))
         # A shell wrapper, because a "#!" line cannot hold a Python path with spaces.
         path = tmp_path / f"llama-{mode}"
         path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        return LlamaServer("model.gguf", binary=str(path), start_timeout=20)
+        return LlamaServer("model.gguf", context=context, binary=str(path), start_timeout=20)
     return make
 
 
@@ -89,3 +93,18 @@ def test_failed_start_shows_the_server_log(fake):
 def test_cut_off_answer_is_an_error_not_a_short_answer(fake):
     with fake("cut") as llama, pytest.raises(RuntimeError, match="ended the answer early"):
         llama.greedy([1], 3)
+
+
+def test_full_context_is_an_error_not_a_short_answer(fake):
+    with fake(context=6) as llama, pytest.raises(RuntimeError, match="context is full"):
+        llama.greedy([1, 2, 3], 4)
+
+
+def test_answer_that_just_fits_the_context_is_fine(fake):
+    with fake(context=6) as llama:
+        assert llama.greedy([1, 2, 3], 3) == [4, 5, 6]
+
+
+def test_end_token_in_the_last_context_slot_is_a_whole_answer(fake):
+    with fake("eos", context=6) as llama:
+        assert llama.greedy([1, 2, 3], 4) == [4, 5, 6]
