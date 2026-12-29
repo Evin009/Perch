@@ -11,10 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERDICT = {"merge": "🟢 Merge", "merge_after_fixes": "🟡 Merge after fixes",
-           "do_not_merge": "🔴 Do not merge"}
+APPROVE, CHANGES = "✅ Approve", "🛠️ Changes needed"
 SEVERITY = {"blocker": "🔴 Blocker", "high": "🟠 High", "medium": "🟡 Medium", "low": "⚪ Low"}
 RERUN = "Add the `jarvis` label for another review."
+LOGO = "https://raw.githubusercontent.com/{repo}/{sha}/.github/jarvis/logo.png"
 
 
 def commentable_lines(diff: str) -> set[tuple[str, int]]:
@@ -42,13 +42,20 @@ def quiet(text: str) -> str:
     return re.sub(r"@(?=\w)", "@\u200b", text)
 
 
-def build_review(answer: dict, diff: str, sha: str) -> dict:
+def verdict(bugs: list[dict]) -> str:
+    """Set by the bugs, not by the model. Only low bugs may stay open."""
+    return APPROVE if all(b["severity"] == "low" for b in bugs) else CHANGES
+
+
+def build_review(answer: dict, diff: str, sha: str, repo: str) -> dict:
+    """An empty diff puts every bug in the body."""
     allowed = commentable_lines(diff)
     bugs = answer["bugs"]
     inline = [b for b in bugs if (b["path"], b["line"]) in allowed]
     other = [b for b in bugs if b not in inline]
 
-    out = [f"## Jarvis: {VERDICT[answer['verdict']]}", quiet(answer["summary"])]
+    logo = f'<img src="{LOGO.format(repo=repo, sha=sha)}" width="64" align="left" alt="Jarvis logo">'
+    out = [f"{logo}\n\n## Jarvis: {verdict(bugs)}", quiet(answer["summary"]) + '\n<br clear="left">']
     if bugs:
         out.append("**Bugs**\n" + "\n".join(
             f"- {SEVERITY[b['severity']]}: {quiet(b['title'])} (`{b['path']}:{b['line']}`)" for b in bugs))
@@ -71,18 +78,39 @@ def build_review(answer: dict, diff: str, sha: str) -> dict:
     }
 
 
+def send(review: dict) -> bool:
+    """False if GitHub refused the review as invalid (422). Other errors stop the job."""
+    result = subprocess.run(
+        ["gh", "api", f"repos/{os.environ['GH_REPO']}/pulls/{os.environ['PR']}/reviews", "--input", "-"],
+        input=json.dumps(review), text=True, capture_output=True)
+    if result.returncode == 0:
+        return True
+    print(result.stderr, file=sys.stderr)
+    if "HTTP 422" in result.stderr:
+        return False
+    sys.exit("Could not post the review.")
+
+
+def post(answer: dict, diff: str, sha: str, repo: str) -> dict:
+    """One refused line comment makes GitHub drop the whole review, so then post it without any."""
+    review = build_review(answer, diff, sha, repo)
+    if not send(review):
+        review = build_review(answer, "", sha, repo)
+        if not send(review):
+            sys.exit("GitHub refused the review twice.")
+    return review
+
+
 def main() -> None:
     if not os.environ.get("REVIEW"):
         sys.exit("Jarvis gave no answer. See the Review step above.")
-    review = build_review(json.loads(os.environ["REVIEW"]),
-                          Path(".jarvis/diff.patch").read_text(errors="replace"), os.environ["HEAD_SHA"])
+    args = (json.loads(os.environ["REVIEW"]), Path(".jarvis/diff.patch").read_text(errors="replace"),
+            os.environ["HEAD_SHA"], os.environ["GH_REPO"])
     if "--dry-run" in sys.argv:
-        print(json.dumps(review, indent=2, ensure_ascii=False))
+        print(json.dumps(build_review(*args), indent=2, ensure_ascii=False))
         return
-    subprocess.run(
-        ["gh", "api", f"repos/{os.environ['GH_REPO']}/pulls/{os.environ['PR']}/reviews", "--input", "-"],
-        input=json.dumps(review), text=True, check=True, stdout=subprocess.DEVNULL)
-    print(f"Posted: {review['body'].splitlines()[0]}, {len(review['comments'])} line comments")
+    review = post(*args)
+    print(f"Posted: {review['body'].splitlines()[2]}, {len(review['comments'])} line comments")
 
 
 if __name__ == "__main__":

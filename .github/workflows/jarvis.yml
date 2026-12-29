@@ -1,6 +1,7 @@
 name: Jarvis
 
 # Reviews a PR when it opens. Add the label "jarvis" to ask for another review.
+# It posts one review, after the whole analysis is done.
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, labeled]
@@ -31,6 +32,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - name: Check for a Claude login
         id: login
@@ -53,8 +55,14 @@ jobs:
         run: |
           mkdir -p .jarvis
           gh pr view "$PR" --json number,title,body,baseRefName,headRefName > .jarvis/pr.json
-          gh pr diff "$PR" > .jarvis/diff.patch
-          gh issue list --state all --limit 200 --json number,title,state,labels > .jarvis/issues.json
+          # The diff of the exact commit under review, even if someone pushes meanwhile.
+          gh api "repos/$GH_REPO/compare/$BASE_SHA...$HEAD_SHA" -H "Accept: application/vnd.github.diff" > .jarvis/diff.patch
+          # Only the bot's own reviews and comments, plus the owner's replies.
+          mine='[.[] | select(.user.login == "github-actions[bot]" or .author_association == "OWNER") | {who: .user.login, path, line, body, at: (.submitted_at // .created_at)}]'
+          jq -s add <(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" --jq "$mine") \
+                    <(gh api --paginate "repos/$GH_REPO/pulls/$PR/comments" --jq "$mine") \
+                    <(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq "$mine") > .jarvis/previous.json
+          gh issue list --state all --limit 200 --json number,title,body,state,labels > .jarvis/issues.json
 
       - name: Review
         id: review
@@ -71,7 +79,7 @@ jobs:
             --max-turns 60
             --tools "Read,Grep,Glob"
             --allowedTools "Read,Grep,Glob"
-            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["merge","merge_after_fixes","do_not_merge"]},"summary":{"type":"string"},"checked":{"type":"array","items":{"type":"object","properties":{"area":{"type":"string"},"note":{"type":"string"}},"required":["area","note"]}},"bugs":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["blocker","high","medium","low"]},"title":{"type":"string"},"body":{"type":"string"}},"required":["path","line","severity","title","body"]}},"not_checked":{"type":"array","items":{"type":"string"}}},"required":["verdict","summary","checked","bugs","not_checked"]}'
+            --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"checked":{"type":"array","items":{"type":"object","properties":{"area":{"type":"string"},"note":{"type":"string"}},"required":["area","note"]}},"bugs":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["blocker","high","medium","low"]},"title":{"type":"string"},"body":{"type":"string"}},"required":["path","line","severity","title","body"]}},"not_checked":{"type":"array","items":{"type":"string"}}},"required":["summary","checked","bugs","not_checked"]}'
 
       - name: Post the review
         if: steps.login.outputs.ready == 'true'
