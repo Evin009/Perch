@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <circle cx="256" cy="256" r="248" fill="#0c515a"/>
+  <circle cx="256" cy="256" r="212" fill="none" stroke="#8fd6d0" stroke-width="10" stroke-dasharray="250 83" stroke-linecap="round" transform="rotate(-70 256 256)"/>
+  <!-- a bird whose body is the letter J, perched and looking right -->
+  <path d="M296 176 V300 A74 74 0 0 1 148 300" fill="none" stroke="#fff" stroke-width="64" stroke-linecap="round"/>
+  <circle cx="296" cy="172" r="58" fill="#fff"/>
+  <path d="M344 142 L420 174 L344 202 Z" fill="#f47b32"/>
+  <circle cx="308" cy="162" r="17" fill="#0c515a"/>
+  <circle cx="314" cy="156" r="6" fill="#fff"/>
+  <path d="M176 408 H356" stroke="#f47b32" stroke-width="18" stroke-linecap="round"/>
+</svg>

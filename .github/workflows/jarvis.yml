@@ -1,0 +1,105 @@
+name: Jarvis
+
+# Reviews a PR when it opens. Add the label "jarvis" to ask for another review.
+# It posts one review, after the whole analysis is done.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-${{ github.event.pull_request.number }}-${{ github.event.label.name || 'review' }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Jarvis review
+    # Only PRs from this repo. A fork must never use the Claude credit.
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      !github.event.pull_request.draft &&
+      (github.event.action != 'labeled' || github.event.label.name == 'jarvis')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Check for a Claude login
+        id: login
+        env:
+          HAS_APP: ${{ secrets.JARVIS_CLIENT_ID != '' && secrets.JARVIS_PRIVATE_KEY != '' }}
+          HAS_LOGIN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          echo "ready=$HAS_LOGIN" >> "$GITHUB_OUTPUT"
+          echo "app=$HAS_APP" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_LOGIN" != "true" ]; then
+            echo "::warning::Jarvis skipped: add CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY to the repo secrets."
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.login.outputs.ready == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Collect the PR for Jarvis to read
+        if: steps.login.outputs.ready == 'true'
+        run: |
+          mkdir -p .jarvis
+          gh pr view "$PR" --json number,title,body,baseRefName,headRefName > .jarvis/pr.json
+          # The diff of the exact commit under review, even if someone pushes meanwhile.
+          gh api "repos/$GH_REPO/compare/$BASE_SHA...$HEAD_SHA" -H "Accept: application/vnd.github.diff" > .jarvis/diff.patch
+          # Only the bot's own reviews and comments, plus the owner's replies.
+          mine='[.[] | select(.user.login == "github-actions[bot]" or (.user.login | test("^jarv[ei]s-review\\[bot\\]$")) or .author_association == "OWNER") | {who: .user.login, path, line, body, at: (.submitted_at // .created_at)}]'
+          jq -s add <(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" --jq "$mine") \
+                    <(gh api --paginate "repos/$GH_REPO/pulls/$PR/comments" --jq "$mine") \
+                    <(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq "$mine") > .jarvis/previous.json
+          # Anyone can file an issue here, so only take the owner's.
+          gh issue list --state all --limit 200 --author "$GITHUB_REPOSITORY_OWNER" --json number,title,body,state,labels > .jarvis/issues.json
+
+      - name: Review
+        id: review
+        if: steps.login.outputs.ready == 'true'
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: Read .github/jarvis/prompt.md and do the review it describes.
+          # Read-only tools, and only inside the repo: the login is in this step's environment,
+          # so Jarvis must not read /proc. It cannot run commands, change files, or post by itself.
+          claude_args: >-
+            --model sonnet
+            --max-turns 60
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read(./**)"
+            --disallowedTools "Read(//proc/**)"
+            --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"checked":{"type":"array","items":{"type":"object","properties":{"area":{"type":"string"},"note":{"type":"string"}},"required":["area","note"]}},"bugs":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["blocker","high","medium","low"]},"title":{"type":"string"},"body":{"type":"string"}},"required":["path","line","severity","title","body"]}},"not_checked":{"type":"array","items":{"type":"string"}}},"required":["summary","checked","bugs","not_checked"]}'
+
+      # Post as the Jarvis app, with its own name and picture. Without the app, github-actions posts.
+      - name: Sign in as Jarvis
+        id: jarvis
+        if: steps.login.outputs.ready == 'true' && steps.login.outputs.app == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3
+        with:
+          client-id: ${{ secrets.JARVIS_CLIENT_ID }}
+          private-key: ${{ secrets.JARVIS_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Post the review
+        if: steps.login.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.jarvis.outputs.token || github.token }}
+          CAN_APPROVE: ${{ steps.login.outputs.app }}  # github-actions is not allowed to approve
+          REVIEW: ${{ steps.review.outputs.structured_output }}
+        run: python3 .github/jarvis/post.py
