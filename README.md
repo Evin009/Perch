@@ -69,7 +69,7 @@ Our own PyTorch engine against llama.cpp 1.2.0, with a 1,024 token prompt.
 | 2B | Ours | CPU | Not measured | Not measured | Not measured |
 | 2B | llama.cpp | CPU | 6.9 | 5.50 s | 3.96 GB |
 
-Measured on 2026-12-18 on an M3 MacBook with 16 GB RAM, on power, with everyday apps open. Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy. Tokens per second does not include the time to first token. Memory is what macOS charges the engine's process for, GPU memory included. Weights are bf16 on the GPU. On the CPU they are float32 for ours and f16 for llama.cpp, the faster type for each.
+Measured on 2026-12-18 on an M3 MacBook with 16 GB RAM, on power, with everyday apps open. Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy. Tokens per second does not include the time to first token. Memory is what macOS charges the engine's process for, GPU memory included. Weights are bf16 on the GPU. On the CPU they are float32 for ours and f16 for llama.cpp, the faster type for each. The llama.cpp memory was measured with its prompt cache on, which is the server's default. Perch now turns it off, which made 0.8B 0.04 GB smaller in a check on 2026-12-29. 2B was not measured again.
 
 Other prompt lengths and the output checks are in [benchmarks/README.md](benchmarks/README.md).
 

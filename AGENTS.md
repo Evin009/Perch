@@ -9,7 +9,7 @@ How the agents on this repo work together. Project rules are in [CLAUDE.md](CLAU
 | Me (FDE) | | Decides features and design, and approves the start of each next piece of work. Does not write code. |
 | Task Master | `TaskMaster` | Orchestrates: writes the code, runs benchmarks, opens PRs, hands work to the two agents, checks everyone's work, commits, merges the PR, and reports to me. |
 | PR Reviewer | `PR Reviewer` | Reviews a PR for real bugs and files them as labeled GitHub issues. Never changes code. Role: [.claude/agents/pr-reviewer.md](.claude/agents/pr-reviewer.md). |
-| Jarvis | (on GitHub) | Reviews every PR on GitHub when it opens, and again when it gets the `jarvis` label. Ends with "APPROVED" or "CHANGES NEEDED". Rules: `.github/jarvis/prompt.md`. |
+| Jarvis | `jarves-review` (on GitHub) | Reviews every PR on GitHub when it opens, and again when it gets the `jarvis` label. Ends with "APPROVED" or "CHANGES NEEDED". Rules: `.github/jarvis/prompt.md`. |
 | Fixer + Tester | `Fixer + Tester` | Fixes the issues it is given and proves each fix with a test. Leaves changes uncommitted. Role: [.claude/agents/issue-fixer.md](.claude/agents/issue-fixer.md). |
 
 ## Setup

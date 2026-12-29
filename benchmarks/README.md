@@ -31,6 +31,7 @@ Our cached engine against llama.cpp 1.2.0 (Homebrew), on CPU and GPU (MPS / Meta
 - Each row is the median of 3 runs after 1 warmup, 64 new tokens, greedy. All engines get the same token ids.
 - llama.cpp runs as `llama-server` on localhost, so its times include the local HTTP call.
 - `footprint_gb` is what macOS charges the engine's process for, GPU memory included. llama.cpp loads with `--load-mode none`, so its weights are counted.
+- The llama.cpp memory rows were measured with the server's default prompt cache on. Perch now starts it with `--cache-ram 0` (#85). A check on 2026-12-29 (0.8B, the same request pattern: the sanity prompt, then 4 requests per size in one process) gave the same numbers as the rows with the cache on. With it off, GPU / CPU were 2.20 / 1.74 GB at 256 tokens and 2.22 / 1.78 GB at 1,024 and 4,096 tokens. 2B was not measured again.
 - Number types: bf16 on the GPU. On the CPU, the faster type for each engine: float32 for ours, f16 for llama.cpp (bf16 gave it about 7 tok/s against about 18 in a short check, 0.8B, 256 tokens).
 - Not measured: our engine with 2B on the CPU. The machine did not go quiet again before the 90 minute limit.
 - Output check, 18 made-up chat prompts (56 to 1,027 tokens, up to 80 new tokens), llama.cpp against our engine on the GPU: the same answer on 14 of 18 (0.8B) and 15 of 18 (2B).
