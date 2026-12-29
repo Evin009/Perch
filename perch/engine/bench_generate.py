@@ -100,6 +100,7 @@ def timed_generate(model, input_ids, new_tokens: int, engine: str) -> tuple[floa
         times = []
         model.greedy(input_ids[0].tolist(), new_tokens, ignore_eos=True,
                      on_token=lambda _: times.append(time.perf_counter()))
+        assert model.streamed, "llama.cpp did not stream every token, so the times are wrong"
     else:
         times = []
         OURS[engine](model, input_ids, new_tokens,

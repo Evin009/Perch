@@ -80,22 +80,23 @@ class LlamaServer:
         llama.cpp also stops by itself right after the model's end token
         (included). ignore_eos=True turns this off.
         Raises RuntimeError if the context fills up before the answer is done.
+
+        If a character spans several tokens, the answer is made a second time to get
+        them all. The rest of the on_token calls then come together at the end, and
+        self.streamed is False: do not use their times.
         """
         if not prompt_ids:
             raise ValueError("expected a non-empty prompt")
-        body = json.dumps({
+        request = {
             "prompt": list(prompt_ids), "n_predict": max_new_tokens, "stream": True,
             "temperature": 0, "cache_prompt": False, "return_tokens": True,
             "ignore_eos": ignore_eos,
-        })
+        }
+        self.streamed = True
         new: list[int] = []
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
         try:
-            conn.request("POST", "/completion", body, {"Content-Type": "application/json"})
-            response = conn.getresponse()
-            if response.status != 200:
-                raise RuntimeError(f"llama-server error {response.status}: {response.read()[:500]!r}")
-            for line in response:
+            for line in self._post(conn, request):
                 if line.startswith(b"error:"):
                     raise RuntimeError(f"llama-server error: {line[:500]!r}")
                 if not line.startswith(b"data: ") or line.startswith(b"data: [DONE]"):
@@ -103,12 +104,10 @@ class LlamaServer:
                 event = json.loads(line[6:])
                 if "error" in event:
                     raise RuntimeError(f"llama-server error: {event['error']}")
+                if event["tokens_predicted"] > len(new) + len(event["tokens"]):
+                    break  # some tokens were not streamed
                 if event.get("stop"):
-                    # "limit" means max_new_tokens or a full context. Only the first is a whole answer.
-                    if event["stop_type"] == "limit" and event["tokens_predicted"] < max_new_tokens:
-                        raise RuntimeError(
-                            f"llama-server context is full: {len(prompt_ids)} prompt tokens left room "
-                            f"for {event['tokens_predicted']} of {max_new_tokens} new tokens")
+                    self._check_context(event, prompt_ids, max_new_tokens)
                     return new
                 for token in event["tokens"]:
                     new.append(token)
@@ -116,9 +115,43 @@ class LlamaServer:
                         on_token(token)
                     if token in stop_ids:
                         return new  # closing the connection makes the server stop too
+            else:
+                raise RuntimeError(f"llama-server ended the answer early:\n{self.log_tail()}")
         finally:
             conn.close()
-        raise RuntimeError(f"llama-server ended the answer early:\n{self.log_tail()}")
+
+        # A character can span several tokens. The server streams only the last of them,
+        # but an answer that is not streamed has them all. Greedy gives the same answer again.
+        self.streamed = False
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
+        try:
+            answer = json.loads(self._post(conn, {**request, "stream": False}).read())
+        finally:
+            conn.close()
+        if answer["tokens"][:len(new)] != new:
+            raise RuntimeError("llama-server gave a different answer the second time")
+        for token in answer["tokens"][len(new):]:
+            new.append(token)
+            if on_token:
+                on_token(token)
+            if token in stop_ids:
+                return new
+        self._check_context(answer, prompt_ids, max_new_tokens)
+        return new
+
+    def _post(self, conn: http.client.HTTPConnection, request: dict) -> http.client.HTTPResponse:
+        conn.request("POST", "/completion", json.dumps(request), {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"llama-server error {response.status}: {response.read()[:500]!r}")
+        return response
+
+    def _check_context(self, final: dict, prompt_ids: Sequence[int], max_new_tokens: int) -> None:
+        # "limit" means max_new_tokens or a full context. Only the first is a whole answer.
+        if final["stop_type"] == "limit" and final["tokens_predicted"] < max_new_tokens:
+            raise RuntimeError(
+                f"llama-server context is full: {len(prompt_ids)} prompt tokens left room "
+                f"for {final['tokens_predicted']} of {max_new_tokens} new tokens")
 
     def close(self) -> None:
         if self.process.poll() is None:

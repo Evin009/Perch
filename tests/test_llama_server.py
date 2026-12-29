@@ -29,11 +29,21 @@ class Handler(BaseHTTPRequestHandler):
         last = body["prompt"][-1]
         # Like the real server: a full context ends the answer with "limit" too.
         count = min(body["n_predict"], context - len(body["prompt"]))
-        for i in range(count):
-            self.event({{"tokens": [last + 1 + i], "stop": False}})
+        tokens = [last + 1 + i for i in range(count)]
+        final = {{"tokens": [], "stop": True, "tokens_predicted": count,
+                 "stop_type": "eos" if "{mode}" == "eos" else "limit"}}
+        if not body["stream"]:
+            if "{mode}" == "differs":
+                tokens[0] += 100
+            self.wfile.write(json.dumps({{**final, "tokens": tokens}}).encode())
+            return
+        for i, token in enumerate(tokens):
+            # Like the real server: tokens 2 and 3 only start a character, so they are never streamed.
+            if "{mode}" in ("split", "differs") and i in (1, 2):
+                continue
+            self.event({{"tokens": [token], "stop": False, "tokens_predicted": i + 1}})
         if "{mode}" != "cut":
-            self.event({{"tokens": [], "stop": True, "tokens_predicted": count,
-                        "stop_type": "eos" if "{mode}" == "eos" else "limit"}})
+            self.event(final)
 
     def event(self, data):
         self.wfile.write(b"data: " + json.dumps(data).encode() + b"\\n\\n")
@@ -108,3 +118,40 @@ def test_answer_that_just_fits_the_context_is_fine(fake):
 def test_end_token_in_the_last_context_slot_is_a_whole_answer(fake):
     with fake("eos", context=6) as llama:
         assert llama.greedy([1, 2, 3], 4) == [4, 5, 6]
+
+
+def test_character_split_over_tokens_keeps_every_token(fake):
+    seen = []
+    with fake("split") as llama:
+        assert llama.greedy([5], 5, on_token=seen.append) == [6, 7, 8, 9, 10]
+    assert seen == [6, 7, 8, 9, 10]
+
+
+def test_answer_that_ends_inside_a_character_keeps_every_token(fake):
+    with fake("split") as llama:
+        assert llama.greedy([5], 3) == [6, 7, 8]
+
+
+def test_split_character_still_stops_after_stop_token(fake):
+    seen = []
+    with fake("split") as llama:
+        assert llama.greedy([5], 10, stop_ids={9}, on_token=seen.append) == [6, 7, 8, 9]
+    assert seen == [6, 7, 8, 9]
+
+
+def test_split_character_and_full_context_is_an_error(fake):
+    with fake("split", context=6) as llama, pytest.raises(RuntimeError, match="context is full"):
+        llama.greedy([5], 10)
+
+
+def test_second_answer_that_differs_is_an_error(fake):
+    with fake("differs") as llama, pytest.raises(RuntimeError, match="different answer"):
+        llama.greedy([5], 5)
+
+
+def test_says_if_the_whole_answer_was_streamed(fake):
+    with fake("split") as llama:
+        llama.greedy([5], 5)
+        assert not llama.streamed
+        llama.greedy([5], 1)
+        assert llama.streamed
