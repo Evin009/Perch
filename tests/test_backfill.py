@@ -70,7 +70,7 @@ def test_backfill_skips_mail_moved_to_spam_or_trash_after_the_listing(conn, labe
 
 
 @pytest.mark.parametrize("label", ["SPAM", "TRASH"])
-def test_resync_still_refreshes_stored_mail_moved_to_spam_or_trash(conn, label):
+def test_resync_backfill_refreshes_stored_mail_moved_to_spam_or_trash_after_the_listing(conn, label):
     box = mailbox(3)
     backfill(FakeGmail(box, page_size=10), conn, fetch=fake_fetch(box), sleep=nosleep)
     db.update_sync_state(conn, backfill_done=0, resync_in_progress=1)

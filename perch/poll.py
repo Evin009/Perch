@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL = 45           # seconds between polls
 MAX_ERROR_BACKOFF = 300      # cap on wait after network errors
 AUTH_RETRY_INTERVAL = 600    # how often the daemon re-checks for a fresh token
+RESYNC_CHUNK = 500           # unlisted messages held in memory at once during a full resync
 
 
 class HistoryTooOld(Exception):
@@ -54,6 +55,7 @@ def _should_store(msg: dict, is_new: bool) -> bool:
 
     New mail is kept whatever its date says. Skipped spam or trash is fetched
     again, and stored, when a label change moves it out.
+    Accepted limit: if it is dated before SYNC_SINCE, it is not stored when moved out.
     """
     if gmail.in_spam_or_trash(msg):
         return False
@@ -121,6 +123,10 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
 def full_resync(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
     """Cursor too old: take a fresh cursor, refetch everything, drop what Gmail no longer has.
 
+    The listing leaves out spam, trash and mail before SYNC_SINCE, so a stored message
+    missing from it may still exist. Each one is fetched: a 404 means it is really gone,
+    any other is refreshed and kept. Deletes wait until every one has an answer.
+
     resync_in_progress stays set until the stale delete commits, so an interrupted
     resync continues here instead of ending as a plain backfill.
     """
@@ -133,8 +139,21 @@ def full_resync(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dic
                              backfill_page_token=None, resync_in_progress=1)
         conn.commit()
     stats = backfill(service, conn, fetch=fetch, sleep=sleep)
+
+    def refresh(messages):
+        for raw in messages:
+            db.upsert_message(conn, gmail.parse_message(raw))
+        conn.commit()
+
     remote = set(gmail.list_all_message_ids(service))
-    stale = db.known_message_ids(conn) - remote
+    unlisted = sorted(db.known_message_ids(conn) - remote)
+    stale: list[str] = []
+    for start in range(0, len(unlisted), RESYNC_CHUNK):
+        _, gone = gmail.fetch_messages(service, unlisted[start:start + RESYNC_CHUNK],
+                                       fetch=fetch, sleep=sleep, store=refresh)
+        stale.extend(gone)
+
+    # Deletes start here. No network calls from here to the commit.
     for mid in stale:
         db.delete_message(conn, mid)
     db.update_sync_state(conn, resync_in_progress=0)
