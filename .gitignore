@@ -1,5 +1,6 @@
 # Secrets
 credentials.json
+client_secret_*.json
 token.json
 .env
 .env.*
@@ -11,6 +12,12 @@ token.json
 *.db-journal
 *.db-wal
 *.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Model weights
 models/
