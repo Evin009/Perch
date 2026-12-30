@@ -61,6 +61,25 @@ def test_backfill_counts_messages_deleted_mid_run(conn):
     assert stats["gone"] == 1 and stats["fetched"] == 2
 
 
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+def test_backfill_skips_mail_moved_to_spam_or_trash_after_the_listing(conn, label):
+    box = mailbox(3)
+    moved = {**box, "m1": {**box["m1"], "labelIds": [label]}}
+    backfill(FakeGmail(box, page_size=10), conn, fetch=fake_fetch(moved), sleep=nosleep)
+    assert db.known_message_ids(conn) == {"m0", "m2"}
+
+
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+def test_resync_still_refreshes_stored_mail_moved_to_spam_or_trash(conn, label):
+    box = mailbox(3)
+    backfill(FakeGmail(box, page_size=10), conn, fetch=fake_fetch(box), sleep=nosleep)
+    db.update_sync_state(conn, backfill_done=0, resync_in_progress=1)
+    conn.commit()
+    moved = {**box, "m1": {**box["m1"], "labelIds": [label]}}
+    backfill(FakeGmail(box, page_size=10), conn, fetch=fake_fetch(moved), sleep=nosleep)
+    assert db.labels_of(conn, "m1") == {label}
+
+
 # ---- a fetch that fails in the middle of a page ----------------------------
 
 class Resp(dict):

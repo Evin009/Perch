@@ -55,7 +55,7 @@ def _should_store(msg: dict, is_new: bool) -> bool:
     New mail is kept whatever its date says. Skipped spam or trash is fetched
     again, and stored, when a label change moves it out.
     """
-    if {"SPAM", "TRASH"} & set(msg["label_ids"]):
+    if gmail.in_spam_or_trash(msg):
         return False
     return is_new or msg["internal_date"] >= config.SYNC_SINCE * 1000
 

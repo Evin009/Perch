@@ -106,6 +106,11 @@ def parse_message(raw: dict) -> dict:
     }
 
 
+def in_spam_or_trash(msg: dict) -> bool:
+    """Perch does not store mail it first sees in spam or trash."""
+    return bool({"SPAM", "TRASH"} & set(msg["label_ids"]))
+
+
 # ---- fetching -------------------------------------------------------------
 
 # Errors below HTTP: the request never got an answer. TimeoutError, ssl errors and

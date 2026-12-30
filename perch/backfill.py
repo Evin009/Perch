@@ -33,7 +33,11 @@ def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
 
     def store(messages):
         for raw in messages:
-            db.upsert_message(conn, gmail.parse_message(raw))
+            msg = gmail.parse_message(raw)
+            # The listing leaves out spam and trash, but a message can move there before
+            # its fetch. One we already have is still refreshed.
+            if db.message_exists(conn, msg["id"]) or not gmail.in_spam_or_trash(msg):
+                db.upsert_message(conn, msg)
         conn.commit()
 
     t0 = time.monotonic()
