@@ -149,12 +149,14 @@ def fetch_batch(service, ids: list[str]) -> dict[str, dict | Exception]:
     return results
 
 
-def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep):
+def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep,
+                   store=None):
     """Fetch messages with exponential backoff. Rate limits, 5xx and network errors are
     retried, for single messages and for whole batches.
 
     Returns (messages, gone_ids). gone_ids were deleted before we fetched them (404).
-    Any other error is raised.
+    Any other error is raised. store, if given, is called with the messages of each batch
+    as they arrive, before any wait or error, so they are kept if a later fetch fails.
     """
     messages: list[dict] = []
     gone: list[str] = []
@@ -179,6 +181,8 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                     raise
                 log.warning("error on batch of %d: %s", len(chunk), e)
                 results = dict.fromkeys(chunk, e)
+            arrived: list[dict] = []
+            error = None
             for mid, result in results.items():
                 if isinstance(result, Exception):
                     if _status(result) == 404:
@@ -186,9 +190,14 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                     elif _is_retryable(result):
                         retry.append(mid)
                     else:
-                        raise result
+                        error = error or result
                 else:
-                    messages.append(result)
+                    arrived.append(result)
+            messages.extend(arrived)
+            if store and arrived:
+                store(arrived)
+            if error:
+                raise error
             spare = interval - (time.monotonic() - t0)
             if spare > 0:
                 sleep(spare)
