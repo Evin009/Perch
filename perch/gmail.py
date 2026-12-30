@@ -106,6 +106,11 @@ def parse_message(raw: dict) -> dict:
     }
 
 
+def in_spam_or_trash(msg: dict) -> bool:
+    """Perch does not store mail it first sees in spam or trash."""
+    return bool({"SPAM", "TRASH"} & set(msg["label_ids"]))
+
+
 # ---- fetching -------------------------------------------------------------
 
 # Errors below HTTP: the request never got an answer. TimeoutError, ssl errors and
@@ -120,7 +125,8 @@ class FetchGaveUp(RuntimeError):
 
 
 def _status(err: Exception) -> int | None:
-    return err.resp.status if isinstance(err, HttpError) else None
+    # A BatchError can come without a response.
+    return err.resp.status if isinstance(err, HttpError) and err.resp is not None else None
 
 
 def _is_retryable(err: Exception) -> bool:
@@ -148,11 +154,14 @@ def fetch_batch(service, ids: list[str]) -> dict[str, dict | Exception]:
     return results
 
 
-def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep):
-    """Fetch messages, retrying rate-limited ones with exponential backoff.
+def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep,
+                   store=None):
+    """Fetch messages with exponential backoff. Rate limits, 5xx and network errors are
+    retried, for single messages and for whole batches.
 
     Returns (messages, gone_ids). gone_ids were deleted before we fetched them (404).
-    Any other error is raised.
+    Any other error is raised. store, if given, is called with the messages of each batch
+    as they arrive, before any wait or error, so they are kept if a later fetch fails.
     """
     messages: list[dict] = []
     gone: list[str] = []
@@ -171,6 +180,14 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                 log.warning("network error on batch of %d: %s", len(chunk), e)
                 retry.extend(chunk)
                 continue
+            except HttpError as e:
+                # Gmail refused the batch request itself. A 404 here is not a deleted message.
+                if not _is_retryable(e):
+                    raise
+                log.warning("error on batch of %d: %s", len(chunk), e)
+                results = dict.fromkeys(chunk, e)
+            arrived: list[dict] = []
+            error = None
             for mid, result in results.items():
                 if isinstance(result, Exception):
                     if _status(result) == 404:
@@ -178,9 +195,14 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                     elif _is_retryable(result):
                         retry.append(mid)
                     else:
-                        raise result
+                        error = error or result
                 else:
-                    messages.append(result)
+                    arrived.append(result)
+            messages.extend(arrived)
+            if store and arrived:
+                store(arrived)
+            if error:
+                raise error
             spare = interval - (time.monotonic() - t0)
             if spare > 0:
                 sleep(spare)

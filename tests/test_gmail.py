@@ -2,7 +2,7 @@ import http.client
 import json
 
 import pytest
-from googleapiclient.errors import HttpError
+from googleapiclient.errors import BatchError, HttpError
 
 from perch import gmail
 from tests.fakes import b64, raw_message
@@ -175,3 +175,62 @@ def test_fetch_retries_batch_when_connection_is_cut_mid_response(error):
 
     msgs, gone = gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
     assert sorted(m["id"] for m in msgs) == ["a", "b"]
+
+
+@pytest.mark.parametrize("error", [
+    HttpError(Resp(429), b"slow down"),
+    HttpError(Resp(503), b"unavailable"),
+    HttpError(Resp(403), b'{"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}'),
+])
+def test_fetch_retries_when_the_whole_batch_request_fails(error):
+    n = gmail.BATCH_SIZE
+    ids = [str(i) for i in range(n + 1)]
+    chunks, sleeps = [], []
+
+    def fetch(service, chunk):
+        chunks.append(chunk)
+        if len(chunks) == 1:
+            raise error
+        return {i: {"id": i} for i in chunk}
+
+    msgs, gone = gmail.fetch_messages(None, ids, fetch=fetch, sleep=sleeps.append)
+    assert sorted(m["id"] for m in msgs) == sorted(ids)
+    assert gone == []
+    assert chunks == [ids[:n], ids[n:], ids[:n]]  # only the failed batch is sent again
+    # paced after the failed batch too, then a backoff, then the slower retry pace
+    paced, paced_too, backoff, slower = sleeps
+    assert 0.5 < paced <= gmail.MIN_BATCH_INTERVAL
+    assert 0.5 < paced_too <= gmail.MIN_BATCH_INTERVAL
+    assert 15 <= backoff <= 16
+    assert gmail.MIN_BATCH_INTERVAL < slower <= gmail.RETRY_INTERVAL
+
+
+def test_fetch_gives_up_when_the_whole_batch_request_keeps_failing():
+    calls = []
+
+    def fetch(service, ids):
+        calls.append(ids)
+        raise HttpError(Resp(503), b"unavailable")
+
+    with pytest.raises(gmail.FetchGaveUp):
+        gmail.fetch_messages(None, ["a", "b"], fetch=fetch, sleep=lambda s: None)
+    assert len(calls) == gmail.MAX_RETRIES + 1
+
+
+@pytest.mark.parametrize("error", [
+    HttpError(Resp(401), b"login"),
+    HttpError(Resp(403), b"forbidden"),
+    HttpError(Resp(404), b"no such endpoint"),  # not the same as a deleted message
+    BatchError("Invalid value for Content-ID"),  # carries no response
+])
+def test_fetch_raises_other_errors_on_the_whole_batch_request(error):
+    calls = []
+
+    def fetch(service, ids):
+        calls.append(ids)
+        raise error
+
+    with pytest.raises(HttpError) as raised:
+        gmail.fetch_messages(None, ["a"], fetch=fetch, sleep=lambda s: None)
+    assert raised.value is error
+    assert len(calls) == 1

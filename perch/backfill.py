@@ -4,9 +4,10 @@ Order matters:
 1. Record the mailbox historyId BEFORE listing. Anything that changes while the
    backfill runs is then picked up by polling afterwards. Taking it at the end
    would silently skip those changes.
-2. List ids page by page. Save the page token after each page, so a crash or
-   sleep resumes from that page instead of from zero.
-3. Skip ids already stored, fetch the rest in rate-limited batches.
+2. List ids page by page. Save the page token once the whole page is stored, so a
+   crash or sleep resumes from that page instead of from zero.
+3. Skip ids already stored, fetch the rest in rate-limited batches. Each batch is
+   committed as it arrives, so a failed fetch does not lose the ones before it.
 """
 
 import logging
@@ -30,6 +31,15 @@ def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
         db.update_sync_state(conn, last_history_id=gmail.get_profile_history_id(service))
         conn.commit()
 
+    def store(messages):
+        for raw in messages:
+            msg = gmail.parse_message(raw)
+            # The listing leaves out spam and trash, but a message can move there before
+            # its fetch. One we already have is still refreshed.
+            if db.message_exists(conn, msg["id"]) or not gmail.in_spam_or_trash(msg):
+                db.upsert_message(conn, msg)
+        conn.commit()
+
     t0 = time.monotonic()
     fetched = skipped = gone = 0
     page_token = state["backfill_page_token"]
@@ -38,9 +48,8 @@ def backfill(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
         new_ids = ids if refetch_existing else [i for i in ids if not db.message_exists(conn, i)]
         skipped += len(ids) - len(new_ids)
 
-        messages, gone_ids = gmail.fetch_messages(service, new_ids, fetch=fetch, sleep=sleep)
-        for raw in messages:
-            db.upsert_message(conn, gmail.parse_message(raw))
+        messages, gone_ids = gmail.fetch_messages(service, new_ids, fetch=fetch, sleep=sleep,
+                                                  store=store)
         fetched += len(messages)
         gone += len(gone_ids)
 

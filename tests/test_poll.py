@@ -7,7 +7,7 @@ import pytest
 from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 
-from perch import config, db, poll
+from perch import config, db, gmail, poll
 from perch.auth import AuthRequired
 from perch.backfill import backfill
 from tests.fakes import FakeGmail, fake_fetch, raw_message
@@ -390,3 +390,141 @@ def test_label_change_after_delete_in_same_poll_stays_deleted(conn):
     poll.poll_once(FakeGmail({}, history_pages=pages), conn, fetch=fake_fetch({}), sleep=nosleep)
     assert db.known_message_ids(conn) == set()
     assert conn.execute("SELECT COUNT(*) FROM label_events").fetchone()[0] == 0
+
+
+# ---- new mail in spam or trash ---------------------------------------------
+
+def poll_history(conn, box, history_id, *records):
+    pages = [{"historyId": history_id, "history": list(records)}]
+    return poll.poll_once(FakeGmail(box, history_pages=pages), conn,
+                          fetch=fake_fetch(box), sleep=nosleep)
+
+
+def added(mid):
+    return {"messagesAdded": [{"message": {"id": mid}}]}
+
+
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+def test_new_mail_in_spam_or_trash_is_stored_only_when_moved_out(conn, label):
+    seed(conn, {"m1": raw_message("m1")})
+    box = {"x": raw_message("x", date=SINCE_MS, labels=(label, "UNREAD"))}
+    stats = poll_history(conn, box, "101", added("x"))
+    assert db.known_message_ids(conn) == {"m1"}
+    assert stats["added"] == 0
+    assert db.get_sync_state(conn)["last_history_id"] == "101"
+
+    box["x"] = raw_message("x", date=SINCE_MS, labels=("INBOX", "UNREAD"))
+    stats = poll_history(conn, box, "102",
+                         {"labelsRemoved": [{"message": {"id": "x"}, "labelIds": [label]}]})
+    assert db.known_message_ids(conn) == {"m1", "x"}
+    assert db.labels_of(conn, "x") == {"INBOX", "UNREAD"}
+    assert stats["added"] == 1
+
+
+def test_new_mail_with_an_old_date_is_stored(conn):
+    seed(conn, {"m1": raw_message("m1")})
+    stats = poll_history(conn, {"x": raw_message("x", date=SINCE_MS - 1)}, "101", added("x"))
+    assert db.known_message_ids(conn) == {"m1", "x"}
+    assert stats["added"] == 1
+
+
+def test_stored_mail_reported_as_new_again_still_gets_its_spam_label(conn):
+    # Mail that arrives while the backfill runs is stored by it, then reported by the first poll.
+    seed(conn, {"m1": raw_message("m1", labels=("INBOX", "UNREAD"))})
+    stats = poll_history(conn, {"m1": raw_message("m1", labels=("SPAM",))}, "101", added("m1"))
+    assert db.labels_of(conn, "m1") == {"SPAM"}
+    assert stats["added"] == 1
+
+
+# ---- full resync: stored mail that the listing leaves out ------------------
+
+def listed(box):
+    """What Gmail's listing returns: no spam, no trash, nothing before SYNC_SINCE."""
+    return {i: m for i, m in box.items()
+            if not {"SPAM", "TRASH"} & set(m["labelIds"]) and int(m["internalDate"]) >= SINCE_MS}
+
+
+def unlisted_boxes(conn):
+    """Stored: six messages, all in the inbox. Returns the mailbox as it is now."""
+    before = {i: raw_message(i, date=SINCE_MS) for i in ("gone1", "gone2", "m1", "spam", "trash")}
+    before["old"] = raw_message("old", date=SINCE_MS - 1)
+    seed(conn, before)
+    db.change_labels(conn, "trash", ["TRASH"], "added")
+    conn.commit()
+    return {"m1": before["m1"],
+            "old": raw_message("old", date=SINCE_MS - 1, labels=("STARRED",)),
+            "spam": raw_message("spam", date=SINCE_MS, labels=("SPAM",)),
+            "trash": raw_message("trash", date=SINCE_MS, labels=("TRASH", "STARRED"))}
+
+
+def assert_unlisted_mail_is_right(conn, box):
+    assert db.known_message_ids(conn) == set(box)
+    for mid, raw in box.items():
+        assert db.labels_of(conn, mid) == set(raw["labelIds"])
+    events = conn.execute("SELECT message_id, label_id FROM label_events").fetchall()
+    assert [tuple(e) for e in events] == [("trash", "TRASH")]  # history of kept mail is kept
+    assert db.get_sync_state(conn)["resync_in_progress"] == 0
+
+
+def test_full_resync_deletes_only_mail_that_gmail_no_longer_has(conn):
+    box = unlisted_boxes(conn)
+    stats = poll.full_resync(FakeGmail(listed(box), page_size=10), conn,
+                             fetch=fake_fetch(box), sleep=nosleep)
+    assert_unlisted_mail_is_right(conn, box)
+    assert stats["removed_stale"] == 2
+
+
+def test_full_resync_deletes_nothing_when_a_candidate_fetch_fails_and_is_resumed(conn, monkeypatch):
+    monkeypatch.setattr(gmail, "BATCH_SIZE", 3)
+    box = unlisted_boxes(conn)
+    everything = db.known_message_ids(conn)
+
+    def fetch(service, ids):
+        if "spam" in ids:  # second batch: gone1, gone2 and old were already answered
+            raise OSError("network down")
+        return fake_fetch(box)(service, ids)
+
+    svc = FakeGmail(listed(box), page_size=10)
+    with pytest.raises(gmail.FetchGaveUp):
+        poll.full_resync(svc, conn, fetch=fetch, sleep=nosleep)
+    conn.rollback()
+    assert db.known_message_ids(conn) == everything
+    assert db.labels_of(conn, "old") == {"STARRED"}  # already refreshed
+    assert db.get_sync_state(conn)["resync_in_progress"] == 1
+
+    stats = poll.full_resync(svc, conn, fetch=fake_fetch(box), sleep=nosleep)
+    assert_unlisted_mail_is_right(conn, box)
+    assert stats["removed_stale"] == 2
+
+
+def test_full_resync_does_not_lock_or_delete_while_it_waits_for_gmail(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(poll, "RESYNC_CHUNK", 2)
+    box = unlisted_boxes(conn)
+    asked, stored = [], []
+
+    def another_program_writes():
+        other = sqlite3.connect(tmp_path / "t.db", timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")  # "database is locked" if the resync holds the lock
+            stored.append(other.execute("SELECT COUNT(*) FROM messages").fetchone()[0])
+            assert other.execute("SELECT resync_in_progress FROM sync_state").fetchone()[0] == 1
+            other.rollback()
+        finally:
+            other.close()
+
+    class Service(FakeGmail):
+        def messages(self):
+            another_program_writes()
+            return super().messages()
+
+    def fetch(service, ids):
+        another_program_writes()
+        asked.append(ids)
+        return fake_fetch(box)(service, ids)
+
+    stats = poll.full_resync(Service(listed(box), page_size=10), conn, fetch=fetch,
+                             sleep=lambda s: another_program_writes())
+    assert asked == [["m1"], ["gone1", "gone2"], ["old", "spam"], ["trash"]]
+    assert len(stored) == 10 and set(stored) == {6}  # 2 listings, 4 fetches, 4 waits
+    assert_unlisted_mail_is_right(conn, box)
+    assert stats["removed_stale"] == 2
