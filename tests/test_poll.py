@@ -390,3 +390,47 @@ def test_label_change_after_delete_in_same_poll_stays_deleted(conn):
     poll.poll_once(FakeGmail({}, history_pages=pages), conn, fetch=fake_fetch({}), sleep=nosleep)
     assert db.known_message_ids(conn) == set()
     assert conn.execute("SELECT COUNT(*) FROM label_events").fetchone()[0] == 0
+
+
+# ---- new mail in spam or trash ---------------------------------------------
+
+def poll_history(conn, box, history_id, *records):
+    pages = [{"historyId": history_id, "history": list(records)}]
+    return poll.poll_once(FakeGmail(box, history_pages=pages), conn,
+                          fetch=fake_fetch(box), sleep=nosleep)
+
+
+def added(mid):
+    return {"messagesAdded": [{"message": {"id": mid}}]}
+
+
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+def test_new_mail_in_spam_or_trash_is_stored_only_when_moved_out(conn, label):
+    seed(conn, {"m1": raw_message("m1")})
+    box = {"x": raw_message("x", date=SINCE_MS, labels=(label, "UNREAD"))}
+    stats = poll_history(conn, box, "101", added("x"))
+    assert db.known_message_ids(conn) == {"m1"}
+    assert stats["added"] == 0
+    assert db.get_sync_state(conn)["last_history_id"] == "101"
+
+    box["x"] = raw_message("x", date=SINCE_MS, labels=("INBOX", "UNREAD"))
+    stats = poll_history(conn, box, "102",
+                         {"labelsRemoved": [{"message": {"id": "x"}, "labelIds": [label]}]})
+    assert db.known_message_ids(conn) == {"m1", "x"}
+    assert db.labels_of(conn, "x") == {"INBOX", "UNREAD"}
+    assert stats["added"] == 1
+
+
+def test_new_mail_with_an_old_date_is_stored(conn):
+    seed(conn, {"m1": raw_message("m1")})
+    stats = poll_history(conn, {"x": raw_message("x", date=SINCE_MS - 1)}, "101", added("x"))
+    assert db.known_message_ids(conn) == {"m1", "x"}
+    assert stats["added"] == 1
+
+
+def test_stored_mail_reported_as_new_again_still_gets_its_spam_label(conn):
+    # Mail that arrives while the backfill runs is stored by it, then reported by the first poll.
+    seed(conn, {"m1": raw_message("m1", labels=("INBOX", "UNREAD"))})
+    stats = poll_history(conn, {"m1": raw_message("m1", labels=("SPAM",))}, "101", added("m1"))
+    assert db.labels_of(conn, "m1") == {"SPAM"}
+    assert stats["added"] == 1

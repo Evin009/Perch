@@ -49,10 +49,15 @@ def _history_pages(service, start_history_id):
             return
 
 
-def _in_sync_scope(msg: dict) -> bool:
-    """Same rule as the backfill listing: since SYNC_SINCE, not in spam or trash."""
-    return (msg["internal_date"] >= config.SYNC_SINCE * 1000
-            and not {"SPAM", "TRASH"} & set(msg["label_ids"]))
+def _should_store(msg: dict, is_new: bool) -> bool:
+    """Same rule as the backfill listing: since SYNC_SINCE, not in spam or trash.
+
+    New mail is kept whatever its date says. Skipped spam or trash is fetched
+    again, and stored, when a label change moves it out.
+    """
+    if {"SPAM", "TRASH"} & set(msg["label_ids"]):
+        return False
+    return is_new or msg["internal_date"] >= config.SYNC_SINCE * 1000
 
 
 def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
@@ -101,7 +106,8 @@ def poll_once(service, conn, fetch=gmail.fetch_batch, sleep=time.sleep) -> dict:
     added = 0
     for raw in messages:
         msg = gmail.parse_message(raw)
-        if msg["id"] in new_ids or _in_sync_scope(msg):
+        # A message we already have is always refreshed, even if it is now in spam or trash.
+        if db.message_exists(conn, msg["id"]) or _should_store(msg, msg["id"] in new_ids):
             db.upsert_message(conn, msg)
             added += 1
     for mid in gone:
