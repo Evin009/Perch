@@ -120,7 +120,8 @@ class FetchGaveUp(RuntimeError):
 
 
 def _status(err: Exception) -> int | None:
-    return err.resp.status if isinstance(err, HttpError) else None
+    # A BatchError can come without a response.
+    return err.resp.status if isinstance(err, HttpError) and err.resp is not None else None
 
 
 def _is_retryable(err: Exception) -> bool:
@@ -149,7 +150,8 @@ def fetch_batch(service, ids: list[str]) -> dict[str, dict | Exception]:
 
 
 def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep):
-    """Fetch messages, retrying rate-limited ones with exponential backoff.
+    """Fetch messages with exponential backoff. Rate limits, 5xx and network errors are
+    retried, for single messages and for whole batches.
 
     Returns (messages, gone_ids). gone_ids were deleted before we fetched them (404).
     Any other error is raised.
@@ -171,6 +173,12 @@ def fetch_messages(service, ids: list[str], fetch=fetch_batch, sleep=time.sleep)
                 log.warning("network error on batch of %d: %s", len(chunk), e)
                 retry.extend(chunk)
                 continue
+            except HttpError as e:
+                # Gmail refused the batch request itself. A 404 here is not a deleted message.
+                if not _is_retryable(e):
+                    raise
+                log.warning("error on batch of %d: %s", len(chunk), e)
+                results = dict.fromkeys(chunk, e)
             for mid, result in results.items():
                 if isinstance(result, Exception):
                     if _status(result) == 404:
